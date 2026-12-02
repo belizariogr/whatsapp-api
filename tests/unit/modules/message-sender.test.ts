@@ -16,16 +16,23 @@ const mockSendMessage = mock((_jid: string, _content: unknown) =>
     Promise.resolve({ key: { id: 'msg-123' } }),
 );
 
+const mockEmit = mock((_event: string, _data: unknown) => true);
+
 const mockSocket = {
     sendMessage: mockSendMessage,
     relayMessage: mockRelayMessage,
+    ev: { emit: mockEmit },
     user: { id: testJid },
 } as unknown as WASocket;
 
+// keep the module's other exports: the mock applies to every test file of the run
+const realConnectionManager = { ...(await import('../../../src/modules/connection-manager.ts')) };
 mock.module('../../../src/modules/connection-manager.ts', () => ({
-    whatsappManager: {
+    ...realConnectionManager,
+    // inherits the real manager's other methods (other test files spy on them)
+    whatsappManager: Object.assign(Object.create(realConnectionManager.whatsappManager), {
         ensureConnected: () => Promise.resolve(mockSocket),
-    },
+    }),
 }));
 
 const {
@@ -62,6 +69,7 @@ describe('modules/whatsapp/message-sender', () => {
     beforeEach(() => {
         mockSendMessage.mockClear();
         mockRelayMessage.mockClear();
+        mockEmit.mockClear();
     });
 
     test('sendTextMessage returns SendResult', async () => {
@@ -102,6 +110,12 @@ describe('modules/whatsapp/message-sender', () => {
         });
         expect(options.additionalNodes?.some((node) => node.tag === 'biz')).toBe(true);
         expect(options.additionalNodes?.some((node) => node.tag === 'bot')).toBe(true);
+        // relayed messages are emitted locally so the message store records them
+        expect(mockEmit).toHaveBeenCalledTimes(1);
+        const [event, data] = mockEmit.mock.calls[0] as [string, { type: string; messages: Array<{ key: { id: string } }> }];
+        expect(event).toBe('messages.upsert');
+        expect(data.type).toBe('append');
+        expect(data.messages[0]!.key.id).toBe(result.messageId!);
     });
 
     test('sendBulkMessage handles text type', async () => {

@@ -4,7 +4,7 @@ This document guides AI agents (Cursor, Copilot, etc.) when working in this repo
 
 ## Overview
 
-Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whiskeysockets/baileys@7.0.0-rc13`). Each tenant is identified by the JWT `id` field (validated in `src/core/services/token.ts`). **This API does not issue tokens** — it only validates tokens issued by another microservice.
+Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whiskeysockets/baileys@7.0.0`). Each tenant is identified by the JWT `id` field (validated in `src/core/services/token.ts`). **This API does not issue tokens** — it only validates tokens issued by another microservice.
 
 ## Mandatory rules
 
@@ -30,10 +30,57 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
 
 ### WhatsApp / Baileys
 
-- Version: `@whiskeysockets/baileys@7.0.0-rc13` (Baileys 7).
+- Version: `@whiskeysockets/baileys@7.0.0` (Baileys 7).
 - Sessions persisted in MariaDB (`auth-state.ts`), not loose files in production.
 - Interactive link button: `cta_url` via `nativeFlowMessage` + `relayMessage`.
-- Message receiving: minimal implementation for tests (`connection-manager.ts` → `received_messages`).
+- Message receiving: legacy minimal table for tests (`connection-manager.ts` → `received_messages`).
+- Message store for reading (agents): `message-sync.ts` subscribes to Baileys events and persists into
+  `whatsapp_chats` / `whatsapp_contacts` / `whatsapp_messages` via `message-store.ts` (Bun.SQL);
+  `message-reader.ts` holds the read logic used by `chats.route.ts` and `messages-read.route.ts`.
+  Chats are keyed by phone JID when the LID→PN mapping is known; the raw `WAMessage` is kept
+  (`BufferJSON`) for media download, read receipts and on-demand history anchors.
+- Store rows are scoped by `tenant_id` **and** `account` (canonical digits of the connected number);
+  logout/invalid session wipes the tenant's store (`clearTenantStore`). Message identity is
+  `(chat_jid, message_id, from_me)`. Edits/deletes are applied ONLY from raw protocol messages
+  (`messages.upsert`), never from `messages.update` payloads (Baileys' event buffer can pair one
+  member's key with another's content), and only for the original author (group admins may delete).
+  Brazilian mobiles are stored in the 13-digit form (`canonicalJid` / `resolveChatJid`).
+- Feed order is `feed_seq` (MariaDB SEQUENCE `whatsapp_feed_seq`, MariaDB 10.3+), assigned after
+  each write and re-assigned when a history message arrives live.
+- Store writes run in `tenant-queue.ts`: one task at a time per tenant, realtime events before
+  history chunks; the logout wipe drops pending history. A revoke/edit whose target is not stored
+  leaves a tombstone / an editor-attributed row (`insertMessagesIfAbsent`, never overwrites).
+  Delete-for-me stores the key in `whatsapp_deleted_keys`; deleting a chat stores `cleared_at`
+  (newest stored row) and `history_cleared_at` (processing time, history copies only). Both are
+  enforced in the same per-batch transaction as every insert, which also recomputes the chat's
+  `last_message_at` from the rows that remain, so late copies never resurrect content.
+- `session-guard.ts`: logout/invalidation bumps a per-tenant generation; a connection attempt that
+  started earlier never opens a socket nor saves credentials.
+  Clearing a chat on the phone is NOT propagated (Baileys 7.0.0 emits no event for it — see TODO).
+  The chat unread baseline comes only from history snapshots (`unread_initialized`; a read on the
+  phone also sets it, an API mark-read never does — while the snapshot may still come, the rows it
+  reads stay acknowledged so the snapshot's older unread messages remain reachable).
+  Mark-read window = `unread_count + unread_acknowledged` (rows read through the API while other
+  unread messages were missing); any absolute unread value resets `unread_acknowledged`.
+  Deleted-for-everyone placeholders keep their slot and only their key (`raw` = key + time), so
+  mark-read still acknowledges them; a tombstone (`revoked`) has no slot until its original arrives; a row
+  deleted for me inside the window lowers the matching counter, once per key (`unread_released`,
+  also applied when a history copy of an already deleted key arrives).
+  History chunks never override a chat name / archived state or contact names already set live
+  (per field: `name_live`, `archived_live`; contacts `meta_live`) but fill fields still empty.
+  A LID chat folded into its phone chat adds both unread counters minus the messages unread in both.
+- `connection-manager.ts`: sockets closed on purpose are tracked per socket (`retiredSockets`);
+  their late events are ignored, and a logged-out session's socket never feeds `MessageSync`
+  (`isSessionCurrent`). Collaborators are injectable (`ConnectionDeps`) for unit tests.
+  Only 401/403 invalidate the session (and wipe the store); other closes reconnect with backoff
+  (3 s → 5 min), except 440 (`connectionReplaced`: another client took over). Reads only call
+  `reconnectInBackground` (never bypasses the backoff nor a 440 stop); explicit actions use
+  `ensureConnected`.
+- Full history is always requested at pairing (`syncFullHistory: true` + `Browsers.macOS('Desktop')`,
+  required by WhatsApp for FULL history). Its progress is tracked by `history-sync.ts`
+  (`whatsapp_history_sync`) and exposed as `historySync` in `GET /status`; completion is inferred
+  (FULL at 100% + short pause, or 2 min without chunks).
+- Media downloads only contact `*.whatsapp.net` hosts (`utils/media.ts`) and are size-capped.
 
 ### Tests
 
@@ -91,6 +138,13 @@ tests/
 | POST | `/whatsapp/messages/link-button` | External link button |
 | POST | `/whatsapp/messages/bulk` | Send to multiple numbers |
 | GET | `/whatsapp/messages/last-received` | Last received message (tests) |
+| GET | `/whatsapp/chats` | List conversations (unread/type/search filters) |
+| GET | `/whatsapp/chats/:chat/messages` | Read a conversation (cursor pagination `before`/`after`) |
+| POST | `/whatsapp/chats/:chat/read` | Mark chat as read (read receipts) |
+| POST | `/whatsapp/chats/:chat/history` | Request older messages from the phone (async) |
+| GET | `/whatsapp/messages` | Tenant-wide feed for polling (`since=<seq>`) |
+| GET | `/whatsapp/messages/:messageId` | Single stored message |
+| GET | `/whatsapp/messages/:messageId/media` | Download message media |
 | GET | `/health/health` | Health check |
 
 All `/whatsapp/*` routes require the `Authorization: Bearer <JWT>` header.

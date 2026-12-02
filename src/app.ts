@@ -26,7 +26,7 @@ export function createApp() {
                         message: err.message,
                     },
                 },
-                err.statusCode as 401 | 409 | 503,
+                err.statusCode as 401 | 404 | 409 | 410 | 413 | 422 | 502 | 503,
             );
         }
 
