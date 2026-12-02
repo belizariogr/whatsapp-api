@@ -6,8 +6,10 @@ function requireEnv(key: string, fallback?: string): string {
     return value;
 }
 
+/** Empty values (e.g. `KEY=` copied from `.env.example`) count as unset. */
 function optionalEnv(key: string, fallback: string): string {
-    return process.env[key] ?? fallback;
+    const value = process.env[key];
+    return value === undefined || value === '' ? fallback : value;
 }
 
 export const env = {

@@ -1,6 +1,8 @@
 import JWT from 'jsonwebtoken';
+import { env } from '../../config/env.ts';
 
-const secretKey = process.env.JWT_SECRET_KEY || 'jwt-secret-key';
+/** Single source for the secret: must match what the issuing service and `env` use. */
+const secretKey = env.jwtSecretKey;
 
 export interface TokenPayload {
     id: number;
