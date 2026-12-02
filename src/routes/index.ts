@@ -13,6 +13,8 @@ import messagesPdfRoute from './messages-pdf.route.ts';
 import messagesLinkButtonRoute from './messages-link-button.route.ts';
 import messagesBulkRoute from './messages-bulk.route.ts';
 import messagesLastReceivedRoute from './messages-last-received.route.ts';
+import messagesReadRoute from './messages-read.route.ts';
+import chatsRoute from './chats.route.ts';
 
 const app = new Hono<{ Variables: AuthVariables }>();
 
@@ -32,6 +34,9 @@ protectedRoutes.route('/', messagesPdfRoute);
 protectedRoutes.route('/', messagesLinkButtonRoute);
 protectedRoutes.route('/', messagesBulkRoute);
 protectedRoutes.route('/', messagesLastReceivedRoute);
+// After last-received so the static path wins over /messages/:messageId
+protectedRoutes.route('/', messagesReadRoute);
+protectedRoutes.route('/', chatsRoute);
 
 app.route('/', protectedRoutes);
 

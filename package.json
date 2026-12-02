@@ -23,7 +23,7 @@
     },
     "dependencies": {
         "@hapi/boom": "^10.0.1",
-        "@whiskeysockets/baileys": "^7.0.0-rc13",
+        "@whiskeysockets/baileys": "^7.0.0",
         "hono": "^4.12.26",
         "jsonwebtoken": "^9.0.3",
         "link-preview-js": "^4.0.3",

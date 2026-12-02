@@ -9,6 +9,8 @@
 - [x] Connection manager (connect, disconnect, logout, status)
 - [x] Envio de mensagens: texto, link, imagem, link-button, bulk
 - [x] Recebimento básico de mensagens (salva em `received_messages`)
+- [x] Leitura de mensagens para agentes: store de chats/contatos/mensagens (`002_message_store`), listagem de chats, leitura com cursor, feed `since`, download de mídia, marcar como lida, histórico sob demanda
+- [x] Baileys atualizado para 7.0.0 (estável)
 - [x] Middleware JWT (validação via `token.ts` existente)
 - [x] Rotas separadas (`health.routes.ts`, `whatsapp.routes.ts`)
 - [x] Utilitários agrupados (`utils/strings.ts`, `utils/phone.ts`, `utils/response.ts`)
@@ -31,6 +33,8 @@ _Nenhum item no momento._
 - [ ] Endpoint para obter QR code via polling/SSE
 
 ### Média prioridade
+
+- [ ] Refletir "limpar conversa" feito no celular: o Baileys 7.0.0 não emite evento (`clearChatAction` cai em "unprocessable update"). Implementar quando a lib passar a emitir (usar o intervalo de mensagens da ação como corte, via `clearChat`).
 
 - [ ] Suporte a envio de documentos (PDF, etc.)
 - [ ] Suporte a envio de áudio e vídeo
@@ -63,3 +67,4 @@ _Nenhum item no momento._
 | Data | Item |
 |------|------|
 | 2026-06-19 | Setup inicial completo da API multi-tenant |
+| 2026-12-01 | Leitura de mensagens (chats, mensagens, feed, mídia) + Baileys 7.0.0 |

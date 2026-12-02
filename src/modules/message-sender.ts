@@ -132,6 +132,8 @@ export async function sendLinkButtonMessage(
         footer: payload.footer,
         buttons: [buildCtaUrlButton(payload.buttonText, payload.url)],
     });
+    // relayMessage (unlike sendMessage) emits no local event — emit it so the message is stored.
+    socket.ev?.emit('messages.upsert', { messages: [result], type: 'append' });
 
     return {
         to: payload.to,
