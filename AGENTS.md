@@ -162,6 +162,14 @@ bun test tests/action        # Action tests (manual only)
 bun test                     # All tests (manual only — do not use during development)
 ```
 
+## Deploy
+
+Push to the `release` branch runs `.github/workflows/deploy-release.yml`: unit tests, then
+`scripts/deploy-release.sh` (rsync to `~/whatsapp` on bg-api-us with a backup in
+`~/backups/whatsapp1`, `bun install`, `bun run migrate`, recreate the `whatsapp-api` container).
+Secrets: `DEPLOY_SSH_KEY`, `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PORT`, `DEPLOY_KNOWN_HOSTS`.
+The server's `.env` is never overwritten.
+
 ## API response conventions
 
 Success:
