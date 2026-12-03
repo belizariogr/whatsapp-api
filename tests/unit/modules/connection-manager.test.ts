@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Boom } from '@hapi/boom';
-import { DisconnectReason, type WASocket } from '@whiskeysockets/baileys';
+import { DisconnectReason, type UserFacingSocketConfig, type WASocket } from '@whiskeysockets/baileys';
 import {
     WhatsAppConnectionManager,
     type ConnectionDeps,
@@ -39,6 +39,8 @@ const PHONE_JID = '5511999990000:1@s.whatsapp.net';
 function setup() {
     const creds: { me?: { id: string }; registered?: boolean; accountSyncCounter?: number } = {};
     const sockets: FakeSocket[] = [];
+    const socketConfigs: UserFacingSocketConfig[] = [];
+    const receivedMessages: string[] = [];
     const sessionUpdates: Array<{ status?: string }> = [];
     const historyStarts: string[] = [];
     const syncGates: Array<() => boolean> = [];
@@ -50,7 +52,8 @@ function setup() {
     let sessionWriteDelayMs = 0;
 
     const deps: Partial<ConnectionDeps> = {
-        createSocket: () => {
+        createSocket: (config) => {
+            socketConfigs.push(config);
             const socket = new FakeSocket();
             sockets.push(socket);
             return socket as unknown as WASocket;
@@ -81,7 +84,9 @@ function setup() {
             if (sessionReadDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, sessionReadDelayMs));
             return null;
         },
-        saveReceivedMessage: async () => undefined,
+        saveReceivedMessage: async (_tenantId, remoteJid) => {
+            receivedMessages.push(remoteJid);
+        },
         clearTenantStore: async () => undefined,
         registerMessageSync: ((_tenantId: number, _socket: unknown, isSessionCurrent: () => boolean) => {
             syncGates.push(isSessionCurrent);
@@ -103,6 +108,8 @@ function setup() {
         manager,
         creds,
         sockets,
+        socketConfigs,
+        receivedMessages,
         sessionUpdates,
         historyStarts,
         syncGates,
@@ -256,6 +263,32 @@ describe('modules/connection-manager', () => {
         await replacement.emit('connection.update', { connection: 'open' });
         await forced;
         expect(env.manager.hasActiveConnection(tenantId)).toBe(true);
+    });
+
+    test('connects as Windows Desktop asking for the full history', async () => {
+        const env = setup();
+        await connectRegistered(env, 30);
+        const config = env.socketConfigs[0]!;
+        // macOS Desktop is closed with 428 before the QR; other identities get no FULL history
+        expect(config.browser?.slice(0, 2)).toEqual(['Windows', 'Desktop']);
+        expect(config.syncFullHistory).toBe(true);
+    });
+
+    test("contacts' status updates are not saved as received messages", async () => {
+        const env = setup();
+        const socket = await connectRegistered(env, 31);
+        const contact = '5511888880000@s.whatsapp.net';
+        await socket.emit('messages.upsert', {
+            type: 'notify',
+            messages: [
+                {
+                    key: { remoteJid: 'status@broadcast', id: 'S1', participant: contact },
+                    message: { conversation: 'story' },
+                },
+                { key: { remoteJid: contact, id: 'M1' }, message: { conversation: 'oi' } },
+            ],
+        });
+        expect(env.receivedMessages).toEqual([contact]);
     });
 
     test('a logged-out session stops feeding the message store', async () => {

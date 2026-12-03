@@ -4,7 +4,7 @@ This document guides AI agents (Cursor, Copilot, etc.) when working in this repo
 
 ## Overview
 
-Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whiskeysockets/baileys@7.0.0`). Each tenant is identified by the JWT `id` field (validated in `src/core/services/token.ts`). **This API does not issue tokens** — it only validates tokens issued by another microservice.
+Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whiskeysockets/baileys@7.0.1`). Each tenant is identified by the JWT `id` field (validated in `src/core/services/token.ts`). **This API does not issue tokens** — it only validates tokens issued by another microservice.
 
 ## Mandatory rules
 
@@ -30,7 +30,7 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
 
 ### WhatsApp / Baileys
 
-- Version: `@whiskeysockets/baileys@7.0.0` (Baileys 7).
+- Version: `@whiskeysockets/baileys@7.0.1` (Baileys 7).
 - Sessions persisted in MariaDB (`auth-state.ts`), not loose files in production.
 - Interactive link button: `cta_url` via `nativeFlowMessage` + `relayMessage`.
 - Message receiving: legacy minimal table for tests (`connection-manager.ts` → `received_messages`).
@@ -56,7 +56,7 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
   `last_message_at` from the rows that remain, so late copies never resurrect content.
 - `session-guard.ts`: logout/invalidation bumps a per-tenant generation; a connection attempt that
   started earlier never opens a socket nor saves credentials.
-  Clearing a chat on the phone is NOT propagated (Baileys 7.0.0 emits no event for it — see TODO).
+  Clearing a chat on the phone is NOT propagated (Baileys 7.0.1 emits no event for it — see TODO).
   The chat unread baseline comes only from history snapshots (`unread_initialized`; a read on the
   phone also sets it, an API mark-read never does — while the snapshot may still come, the rows it
   reads stay acknowledged so the snapshot's older unread messages remain reachable).
@@ -76,10 +76,14 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
   (3 s → 5 min), except 440 (`connectionReplaced`: another client took over). Reads only call
   `reconnectInBackground` (never bypasses the backoff nor a 440 stop); explicit actions use
   `ensureConnected`.
-- Full history is always requested at pairing (`syncFullHistory: true` + `Browsers.macOS('Desktop')`,
-  required by WhatsApp for FULL history). Its progress is tracked by `history-sync.ts`
+- Full history is always requested at pairing (`syncFullHistory: true` + `Browsers.windows('Desktop')`,
+  required by WhatsApp for FULL history; `Browsers.macOS('Desktop')` is closed with 428 before the
+  QR, Baileys issue #2880). Its progress is tracked by `history-sync.ts`
   (`whatsapp_history_sync`) and exposed as `historySync` in `GET /status`; completion is inferred
   (FULL at 100% + short pause, or 2 min without chunks).
+- The WhatsApp Web revision comes from `fetchLatestWaWebVersion` (asks WhatsApp), not from
+  `fetchLatestBaileysVersion` (Baileys' repository; a lagging revision is refused with 405).
+- `status@broadcast` (contacts' stories) is never stored, neither in `received_messages` nor in the store.
 - Media downloads only contact `*.whatsapp.net` hosts (`utils/media.ts`) and are size-capped.
 
 ### Tests
@@ -189,4 +193,5 @@ Error:
 - Do not add JWT creation/refresh endpoints.
 - Do not mix business logic inside route handlers — delegate to modules.
 - Do not skip unit tests after implementations.
+- Do not run `tsc` (nor `bunx tsc`): Bun runs TypeScript directly. Validate changes with `bun test tests/unit`.
 - Do not run `bun test`, `bun test tests/integration`, or `bun test tests/action` during development — they hang or require external dependencies.

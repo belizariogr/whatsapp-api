@@ -43,7 +43,7 @@ async function ensureMigrationsTable(): Promise<void> {
 
 async function getAppliedMigrations(): Promise<Set<string>> {
     const db = getMigrationDb();
-    const rows = await db`SELECT id FROM migrations ORDER BY id`;
+    const rows: Array<{ id: string }> = await db`SELECT id FROM migrations ORDER BY id`;
     return new Set(rows.map((row) => String(row.id)));
 }
 

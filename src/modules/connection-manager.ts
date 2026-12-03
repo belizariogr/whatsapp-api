@@ -2,7 +2,8 @@ import '../utils/libsignal-logs.ts';
 import makeWASocket, {
     Browsers,
     DisconnectReason,
-    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
+    isJidStatusBroadcast,
     type UserFacingSocketConfig,
     type WASocket,
     type WAMessage,
@@ -61,7 +62,8 @@ export interface ConnectionDeps {
 
 const defaultDeps: ConnectionDeps = {
     createSocket: (config) => makeWASocket(config),
-    fetchVersion: fetchLatestBaileysVersion,
+    // Asks WhatsApp itself: the revision in Baileys' repository may lag and be refused (405).
+    fetchVersion: fetchLatestWaWebVersion,
     loadAuthState: useDatabaseAuthState,
     updateSessionState,
     clearSessionAuth,
@@ -429,7 +431,9 @@ export class WhatsAppConnectionManager {
                 auth: state,
                 logger: baileysLogger,
                 // Desktop identity: WhatsApp only sends the FULL history to desktop clients.
-                browser: Browsers.macOS('Desktop'),
+                // Not macOS: the server closes its Desktop identity with 428 before the QR
+                // (WhiskeySockets/Baileys#2880).
+                browser: Browsers.windows('Desktop'),
                 printQRInTerminal: false,
                 generateHighQualityLinkPreview: true,
                 // Request the full message history at pairing time and keep every chunk
@@ -905,6 +909,8 @@ export class WhatsAppConnectionManager {
         const remoteJid = msg.key.remoteJid;
         const messageId = msg.key.id;
         if (!remoteJid || !messageId) return;
+        // contacts' status updates (stories) are not received messages
+        if (isJidStatusBroadcast(remoteJid)) return;
 
         const parsed = parseReceivedMessage(msg);
         if (!parsed) return;

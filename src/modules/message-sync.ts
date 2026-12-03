@@ -1062,7 +1062,7 @@ export class MessageSync {
             }
             return;
         }
-        // not emitted by Baileys 7.0.0 (clearing a chat on the phone is not propagated)
+        // not emitted by Baileys 7.0.1 (clearing a chat on the phone is not propagated)
         const jid = await this.resolver.canonical(payload.jid);
         await this.reconcileDiscoveredLids(scope);
         if (jid) await store.clearChat(scope, jid, nowUnix());
