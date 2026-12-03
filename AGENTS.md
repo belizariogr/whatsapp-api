@@ -193,4 +193,5 @@ Error:
 - Do not add JWT creation/refresh endpoints.
 - Do not mix business logic inside route handlers — delegate to modules.
 - Do not skip unit tests after implementations.
+- Do not run `tsc` (nor `bunx tsc`): Bun runs TypeScript directly. Validate changes with `bun test tests/unit`.
 - Do not run `bun test`, `bun test tests/integration`, or `bun test tests/action` during development — they hang or require external dependencies.
