@@ -1,4 +1,4 @@
-import { createDecipheriv, type Decipheriv } from 'node:crypto';
+import { createDecipheriv, createHmac, timingSafeEqual, type Decipheriv } from 'node:crypto';
 import { Transform, type TransformCallback } from 'node:stream';
 
 /** WhatsApp media is only ever downloaded from these HTTPS hosts (never sender-chosen ones). */
@@ -78,29 +78,51 @@ export function createByteLimitStream(maxBytes: number): Transform {
 
 const AES_BLOCK_SIZE = 16;
 
+/** WhatsApp media ends with the first 10 bytes of HMAC-SHA256(macKey, iv || ciphertext). */
+const MEDIA_MAC_LENGTH = 10;
+
+/** The downloaded media is truncated or its MAC does not match (tampered or corrupted). */
+export class MediaIntegrityError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'MediaIntegrityError';
+    }
+}
+
 /**
- * Decrypts WhatsApp media (AES-256-CBC). The encrypted file ends with a 10-byte MAC, which is
- * never part of a whole 16-byte block and is therefore dropped (same as Baileys).
+ * Decrypts WhatsApp media (AES-256-CBC) and checks the trailing 10-byte MAC (same as Baileys
+ * 7.0.2). Decrypted bytes stream out before the MAC is known: the data is trusted only when the
+ * stream ends without an error (`MediaIntegrityError` on a bad or missing MAC).
  */
-export function createMediaDecryptStream(cipherKey: Uint8Array, iv: Uint8Array): Transform {
+export function createMediaDecryptStream(cipherKey: Uint8Array, iv: Uint8Array, macKey: Uint8Array): Transform {
     let pending: Buffer = Buffer.alloc(0);
     let aes: Decipheriv | null = null;
+    const hmac = createHmac('sha256', macKey).update(iv);
     return new Transform({
         transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback) {
             const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-            const usable = Math.floor(data.length / AES_BLOCK_SIZE) * AES_BLOCK_SIZE;
+            // hold back the last bytes: they may be the MAC itself
+            const available = Math.max(data.length - MEDIA_MAC_LENGTH, 0);
+            const usable = Math.floor(available / AES_BLOCK_SIZE) * AES_BLOCK_SIZE;
             // copy: the source may reuse the chunk's memory after this callback
             pending = Buffer.from(data.subarray(usable));
             try {
+                const block = data.subarray(0, usable);
+                hmac.update(block);
                 aes ??= createDecipheriv('aes-256-cbc', cipherKey, iv);
-                callback(null, aes.update(data.subarray(0, usable)));
+                callback(null, aes.update(block));
             } catch (error) {
                 callback(error as Error);
             }
         },
         flush(callback: TransformCallback) {
             try {
-                aes ??= createDecipheriv('aes-256-cbc', cipherKey, iv);
+                if (pending.length !== MEDIA_MAC_LENGTH) {
+                    throw new MediaIntegrityError('Media file is truncated or malformed');
+                }
+                const expected = hmac.digest().subarray(0, MEDIA_MAC_LENGTH);
+                if (!timingSafeEqual(expected, pending)) throw new MediaIntegrityError('Media MAC mismatch');
+                if (!aes) throw new MediaIntegrityError('Media file is empty');
                 callback(null, aes.final());
             } catch (error) {
                 callback(error as Error);

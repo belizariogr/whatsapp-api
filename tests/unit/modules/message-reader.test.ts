@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { createCipheriv, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { BufferJSON, getMediaKeys, type WAMessage, type WASocket } from '@whiskeysockets/baileys';
 import * as authState from '../../../src/modules/auth-state.ts';
 import * as store from '../../../src/modules/message-store.ts';
@@ -18,6 +18,7 @@ import {
     requireScope,
     streamMessageMedia,
 } from '../../../src/modules/message-reader.ts';
+import { encryptMedia } from '../../helpers/media.ts';
 import type { ChatSummary, StoredMessage } from '../../../src/modules/types.ts';
 
 const CHAT_JID = '5511988887777@s.whatsapp.net';
@@ -196,9 +197,8 @@ describe('modules/message-reader', () => {
         loggedIn();
         const mediaKey = randomBytes(32);
         const plain = Buffer.from('conteúdo do pdf '.repeat(20));
-        const { cipherKey, iv } = await getMediaKeys(mediaKey, 'document');
-        const cipher = createCipheriv('aes-256-cbc', cipherKey, iv);
-        const encrypted = Buffer.concat([cipher.update(plain), cipher.final(), randomBytes(10)]); // + MAC
+        const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, 'document');
+        const encrypted = encryptMedia(plain, cipherKey, iv, macKey);
         const fetchSpy = track(
             spyOn(globalThis, 'fetch').mockImplementation((async () => new Response(encrypted)) as never),
         );
@@ -218,13 +218,29 @@ describe('modules/message-reader', () => {
         expect(init.redirect).toBe('error');
     });
 
+    test('media: a download whose MAC does not match is refused', async () => {
+        loggedIn();
+        const mediaKey = randomBytes(32);
+        const plain = Buffer.from('conteúdo adulterado '.repeat(20));
+        const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, 'document');
+        const encrypted = encryptMedia(plain, cipherKey, iv, macKey);
+        encrypted[encrypted.length - 1]! ^= 0xff;
+        track(spyOn(globalThis, 'fetch').mockImplementation((async () => new Response(encrypted)) as never));
+        track(
+            spyOn(store, 'getStoredMessage').mockResolvedValue({
+                message: storedMessage(1, 1, { media: { type: 'document', mimetype: 'application/pdf', fileName: 'a.pdf', fileLength: plain.length } }),
+                raw: raw('M1', 1, { documentMessage: { directPath: '/v/t62/doc', mediaKey } }),
+            }),
+        );
+        await expect(downloadMessageMedia(1, 'M1')).rejects.toMatchObject({ code: 'MEDIA_DOWNLOAD_FAILED', statusCode: 502 });
+    });
+
     test('media: an expired video note is reuploaded as a video (Baileys only accepts that type)', async () => {
         loggedIn();
         const mediaKey = randomBytes(32);
         const plain = Buffer.from('ptv bytes '.repeat(10));
-        const { cipherKey, iv } = await getMediaKeys(mediaKey, 'video');
-        const cipher = createCipheriv('aes-256-cbc', cipherKey, iv);
-        const encrypted = Buffer.concat([cipher.update(plain), cipher.final(), randomBytes(10)]);
+        const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, 'video');
+        const encrypted = encryptMedia(plain, cipherKey, iv, macKey);
         let calls = 0;
         track(
             spyOn(globalThis, 'fetch').mockImplementation((async () =>
