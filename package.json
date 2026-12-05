@@ -20,10 +20,10 @@
     },
     "dependencies": {
         "@hapi/boom": "^10.0.1",
-        "@whiskeysockets/baileys": "^7.0.1",
+        "@whiskeysockets/baileys": "^7.0.2",
         "hono": "^4.12.26",
         "jsonwebtoken": "^9.0.3",
-        "link-preview-js": "^4.0.3",
+        "link-preview-js": "^4.0.4",
         "qrcode": "^1.5.4"
     },
     "engines": {

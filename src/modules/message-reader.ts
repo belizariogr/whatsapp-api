@@ -16,6 +16,7 @@ import {
     ByteLimitExceededError,
     createByteLimitStream,
     createMediaDecryptStream,
+    MediaIntegrityError,
     resolveTrustedMediaUrl,
     sanitizeMimetype,
 } from '../utils/media.ts';
@@ -296,7 +297,7 @@ async function openMediaStream(
     const url = resolveTrustedMediaUrl(media);
     if (!url) throw new MediaUnavailableError('Media URL is missing or not a WhatsApp host.');
 
-    const { cipherKey, iv } = await getMediaKeys(media.mediaKey, media.mediaType);
+    const { cipherKey, iv, macKey } = await getMediaKeys(media.mediaKey, media.mediaType);
     const abort = new AbortController();
     // stop as soon as the API client goes away, even while waiting for headers
     const signal = clientSignal ? AbortSignal.any([abort.signal, clientSignal]) : abort.signal;
@@ -310,7 +311,7 @@ async function openMediaStream(
         throw new HttpStatusError(response.status);
     }
     const encrypted = Readable.fromWeb(response.body as never);
-    const decrypted = encrypted.pipe(createMediaDecryptStream(cipherKey, iv));
+    const decrypted = encrypted.pipe(createMediaDecryptStream(cipherKey, iv, macKey));
     encrypted.on('error', (error) => decrypted.destroy(error));
     decrypted.on('close', () => {
         if (!encrypted.destroyed) encrypted.destroy();
@@ -396,6 +397,7 @@ function toApiError(error: unknown): Error {
     const status = httpStatus(error);
     if (status && REUPLOAD_STATUS.has(status)) return new MediaUnavailableError();
     if (isWhatsAppApiError(error)) return error;
+    if (error instanceof MediaIntegrityError) return new MediaDownloadError('Media failed the integrity check (MAC).');
     return new MediaDownloadError();
 }
 
