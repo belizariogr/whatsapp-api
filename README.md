@@ -23,7 +23,7 @@ REST API for WhatsApp integration via [Baileys 7](https://github.com/WhiskeySock
 |------------|---------|
 | [Bun](https://bun.sh) | Runtime, tests, HTTP server |
 | [Hono](https://hono.dev) | HTTP framework |
-| [@whiskeysockets/baileys](https://www.npmjs.com/package/@whiskeysockets/baileys) 7.0.2 | WhatsApp Web client |
+| [@whiskeysockets/baileys](https://www.npmjs.com/package/@whiskeysockets/baileys) 7.2.1 | WhatsApp Web client |
 | MariaDB + Bun.SQL | Multi-tenant persistence |
 | jsonwebtoken | JWT validation |
 
@@ -311,7 +311,7 @@ the store keeps receiving messages even if the agent only reads.
   (their stored messages dropped) until a new message arrives. Copies that WhatsApp delivers later
   (e.g. history sync) never bring that content back. `GET /chats` lists chats with activity only.
 - **Known limitation:** *clearing* a chat on the phone (keeping the chat, removing its messages) is
-  not propagated — Baileys 7.0.2 does not emit an event for it, so those messages stay readable here.
+  not propagated — Baileys 7.2.1 does not emit an event for it, so those messages stay readable here.
 
 #### List conversations — `GET /chats`
 

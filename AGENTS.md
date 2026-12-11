@@ -4,7 +4,7 @@ This document guides AI agents (Cursor, Copilot, etc.) when working in this repo
 
 ## Overview
 
-Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whiskeysockets/baileys@7.0.2`). Each tenant is identified by the JWT `id` field (validated in `src/core/services/token.ts`). **This API does not issue tokens** — it only validates tokens issued by another microservice.
+Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whiskeysockets/baileys@7.2.1`). Each tenant is identified by the JWT `id` field (validated in `src/core/services/token.ts`). **This API does not issue tokens** — it only validates tokens issued by another microservice.
 
 ## Mandatory rules
 
@@ -30,8 +30,11 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
 
 ### WhatsApp / Baileys
 
-- Version: `@whiskeysockets/baileys@7.0.2` (Baileys 7).
-- Sessions persisted in MariaDB (`auth-state.ts`), not loose files in production.
+- Version: `@whiskeysockets/baileys@7.2.1` (Baileys 7). `sharp` is a direct dependency (Baileys made it
+  optional in 7.1.1): it generates image and link-preview thumbnails.
+- Sessions persisted in MariaDB (`auth-state.ts`), not loose files in production. The key store accepts any
+  key type (Baileys 7.2 stores message secrets under `message-secret`) and implements `listIds`, which
+  Baileys uses to drop the secrets of deleted/cleared chats.
 - Interactive link button: `cta_url` via `nativeFlowMessage` + `relayMessage`.
 - Message receiving: legacy minimal table for tests (`connection-manager.ts` → `received_messages`).
 - Message store for reading (agents): `message-sync.ts` subscribes to Baileys events and persists into
@@ -56,7 +59,7 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
   `last_message_at` from the rows that remain, so late copies never resurrect content.
 - `session-guard.ts`: logout/invalidation bumps a per-tenant generation; a connection attempt that
   started earlier never opens a socket nor saves credentials.
-  Clearing a chat on the phone is NOT propagated (Baileys 7.0.2 emits no event for it — see TODO).
+  Clearing a chat on the phone is NOT propagated (Baileys 7.2.1 emits no event for it — see TODO).
   The chat unread baseline comes only from history snapshots (`unread_initialized`; a read on the
   phone also sets it, an API mark-read never does — while the snapshot may still come, the rows it
   reads stay acknowledged so the snapshot's older unread messages remain reachable).
