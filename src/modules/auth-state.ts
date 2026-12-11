@@ -11,6 +11,8 @@ export function hasAuthenticatedCreds(creds: AuthenticationCreds): boolean {
     return Boolean(creds.me?.id || creds.registered);
 }
 
+const LIST_IDS_PAGE_SIZE = 500;
+
 function fixKeyName(name: string): string {
     return name.replace(/\//g, '__').replace(/:/g, '-');
 }
@@ -70,6 +72,27 @@ export async function useDatabaseAuthState(tenantId: number) {
         }
     };
 
+    /**
+     * Ids stored under a key type, paged by row id. Baileys uses it to remove the
+     * `message-secret` records of deleted/cleared chats. Ids are returned as stored:
+     * exact for ids without `/` or `:` (message secrets, sessions); for the others the
+     * stored form still addresses the same row through `get`/`set`.
+     */
+    async function* listKeyIds(category: string): AsyncGenerator<string> {
+        let lastId = 0;
+        while (true) {
+            const rows: { id: number | bigint | string; key_id: string }[] = await db`
+                SELECT id, key_id FROM whatsapp_auth_keys
+                WHERE tenant_id = ${tenantId} AND category = ${category} AND id > ${lastId}
+                ORDER BY id
+                LIMIT ${LIST_IDS_PAGE_SIZE}
+            `;
+            for (const row of rows) yield row.key_id;
+            if (rows.length < LIST_IDS_PAGE_SIZE) return;
+            lastId = Number(rows[rows.length - 1]!.id);
+        }
+    }
+
     const creds = await readCreds();
 
     return {
@@ -100,6 +123,7 @@ export async function useDatabaseAuthState(tenantId: number) {
                     }
                     await Promise.all(tasks);
                 },
+                listIds: <T extends keyof SignalDataTypeMap>(type: T) => listKeyIds(type as string),
             },
         },
         saveCreds: async () => writeCreds(creds),
