@@ -4,7 +4,7 @@ This document guides AI agents (Cursor, Copilot, etc.) when working in this repo
 
 ## Overview
 
-Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whiskeysockets/baileys@7.2.1`). Each tenant is identified by the JWT `id` field (validated in `src/core/services/token.ts`). **This API does not issue tokens** — it only validates tokens issued by another microservice.
+Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whiskeysockets/baileys@7.3.1`). Each tenant is identified by the JWT `id` field (validated in `src/core/services/token.ts`). **This API does not issue tokens** — it only validates tokens issued by another microservice.
 
 ## Mandatory rules
 
@@ -30,7 +30,7 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
 
 ### WhatsApp / Baileys
 
-- Version: `@whiskeysockets/baileys@7.2.1` (Baileys 7). `sharp` is a direct dependency (Baileys made it
+- Version: `@whiskeysockets/baileys@7.3.1` (Baileys 7). `sharp` is a direct dependency (Baileys made it
   optional in 7.1.1): it generates image and link-preview thumbnails.
 - Sessions persisted in MariaDB (`auth-state.ts`), not loose files in production. The key store accepts any
   key type (Baileys 7.2 stores message secrets under `message-secret`) and implements `listIds`, which
@@ -50,6 +50,12 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
   Brazilian mobiles are stored in the 13-digit form (`canonicalJid` / `resolveChatJid`).
 - Feed order is `feed_seq` (MariaDB SEQUENCE `whatsapp_feed_seq`, MariaDB 10.3+), assigned after
   each write and re-assigned when a history message arrives live.
+- `changed_at` (ms) drives `GET /chats/changes`: any write that changes what a reader sees sets it to
+  NULL, and `assignChangedAt` stamps it right after. New store writes must do the same. Delivery/read
+  status is not a change. The reader skips the last `CHANGE_SETTLE_MS` so a poller never passes a row
+  still being written.
+- Scheduled messages arrive first as an encrypted `conditionalRevealMessage`, which is ignored; Baileys
+  delivers the real message (same id) at its time.
 - Store writes run in `tenant-queue.ts`: one task at a time per tenant, realtime events before
   history chunks; the logout wipe drops pending history. A revoke/edit whose target is not stored
   leaves a tombstone / an editor-attributed row (`insertMessagesIfAbsent`, never overwrites).
@@ -59,7 +65,7 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
   `last_message_at` from the rows that remain, so late copies never resurrect content.
 - `session-guard.ts`: logout/invalidation bumps a per-tenant generation; a connection attempt that
   started earlier never opens a socket nor saves credentials.
-  Clearing a chat on the phone is NOT propagated (Baileys 7.2.1 emits no event for it — see TODO).
+  Clearing a chat on the phone is NOT propagated (Baileys 7.3.1 emits no event for it — see TODO).
   The chat unread baseline comes only from history snapshots (`unread_initialized`; a read on the
   phone also sets it, an API mark-read never does — while the snapshot may still come, the rows it
   reads stay acknowledged so the snapshot's older unread messages remain reachable).
@@ -112,7 +118,9 @@ src/
 ├── db/
 │   ├── client.ts
 │   └── migrations/
-├── middleware/auth.ts       # JWT → tenantId
+├── middleware/
+│   ├── auth.ts              # JWT → tenantId
+│   └── service-key.ts       # X-Service-Key (reading conversations)
 ├── modules/whatsapp/
 │   ├── auth-state.ts        # Baileys auth in MariaDB
 │   ├── connection-manager.ts
@@ -147,6 +155,7 @@ tests/
 | POST | `/whatsapp/messages/bulk` | Send to multiple numbers |
 | GET | `/whatsapp/messages/last-received` | Last received message (tests) |
 | GET | `/whatsapp/chats` | List conversations (unread/type/search filters) |
+| GET | `/whatsapp/chats/changes` | Conversations changed since a date (`since`, `chat` list, `from`, `until`) |
 | GET | `/whatsapp/chats/:chat/messages` | Read a conversation (cursor pagination `before`/`after`) |
 | POST | `/whatsapp/chats/:chat/read` | Mark chat as read (read receipts) |
 | POST | `/whatsapp/chats/:chat/history` | Request older messages from the phone (async) |
@@ -155,7 +164,9 @@ tests/
 | GET | `/whatsapp/messages/:messageId/media` | Download message media |
 | GET | `/health/health` | Health check |
 
-All `/whatsapp/*` routes require the `Authorization: Bearer <JWT>` header.
+All `/whatsapp/*` routes require the `Authorization: Bearer <JWT>` header. Reading conversations
+(`/chats/*` and `GET /messages*`) also requires `X-Service-Key` (`SERVICE_API_KEY`), because the JWT
+reaches browsers. There is no public route and no route that issues tokens.
 
 ## Useful commands
 

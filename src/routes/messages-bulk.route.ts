@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { AuthVariables } from '../middleware/auth.ts';
 import { jsonSuccess } from '../utils/response.ts';
 import { sendBulkMessage } from '../modules/message-sender.ts';
-import { isValidPhoneNumber } from '../utils/phone.ts';
+import { isValidRecipient } from '../utils/phone.ts';
 import { getTenantId } from '../core/services/helpers.ts';
 
 const app = new Hono<{ Variables: AuthVariables }>();
@@ -32,7 +32,7 @@ app.post('/messages/bulk', async (c) => {
         );
     }
 
-    const invalid = body.recipients.some((r) => !isValidPhoneNumber(r));
+    const invalid = body.recipients.some((r) => !isValidRecipient(r));
     if (invalid) {
         return c.json(
             { success: false, error: { code: 'VALIDATION_ERROR', message: 'One or more invalid phone numbers' } },

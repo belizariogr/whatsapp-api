@@ -7,6 +7,7 @@ import { whatsappManager } from '../../../src/modules/connection-manager.ts';
 import { historySyncTracker } from '../../../src/modules/history-sync.ts';
 import {
     downloadMessageMedia,
+    getChanges,
     getChatMessages,
     getMessage,
     getMessagesFeed,
@@ -158,6 +159,23 @@ describe('modules/message-reader', () => {
         expect(list).toHaveBeenCalledWith(SCOPE, query);
         list.mockResolvedValue({ messages: [], hasMore: false });
         expect((await getMessagesFeed(1, { ...query, since: 12 })).nextSince).toBe(12);
+    });
+
+    test('getChanges groups the changed messages by chat, in chronological order', async () => {
+        loggedIn();
+        const OTHER = '5511900000000@s.whatsapp.net';
+        track(spyOn(store, 'listChangedMessages').mockResolvedValue({
+            messages: [storedMessage(2, 20), { ...storedMessage(3, 5), chatJid: OTHER }, storedMessage(1, 10)],
+            hasMore: true,
+            next: { timestamp: 1000, id: 9 },
+        }));
+        track(spyOn(store, 'findChats').mockResolvedValue([chat]));
+        const page = await getChanges(1, { chatJids: null, from: null, until: null, limit: 3 });
+        expect(page).toMatchObject({ nextSince: '1000_9', hasMore: true });
+        expect(page.chats.map((c) => [c.jid, c.messages.map((m) => m.timestamp)])).toEqual([
+            [CHAT_JID, [10, 20]],
+            [OTHER, [5]], // no chat row: still delivered
+        ]);
     });
 
     test('getMessage passes the optional chat and throws MESSAGE_NOT_FOUND', async () => {

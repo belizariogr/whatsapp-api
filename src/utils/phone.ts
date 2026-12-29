@@ -14,7 +14,15 @@ function stripBrazilNinthDigit(digits: string): string {
     return digits;
 }
 
+/** Chats addressed by something other than a phone number: their digits are not a phone. */
+const NON_PHONE_JID = /@(g\.us|lid|broadcast|newsletter)$/;
+
+/** Destination JID of a phone number, or of a group / LID JID as returned by GET /chats. */
 export function toWhatsAppJid(phone: string): string {
+    if (NON_PHONE_JID.test(phone.trim())) {
+        if (!isValidRecipient(phone)) throw new Error('Invalid recipient');
+        return canonicalJid(phone);
+    }
     const digits = stripBrazilNinthDigit(normalizePhoneNumber(phone));
     if (!digits) {
         throw new Error('Invalid phone number');
@@ -26,6 +34,13 @@ export function isValidPhoneNumber(phone: unknown): phone is string {
     if (!isNonEmptyString(phone)) return false;
     const digits = normalizePhoneNumber(phone);
     return digits.length >= 10 && digits.length <= 15;
+}
+
+/** Message recipient: a phone number, or the JID of a group or LID chat. */
+export function isValidRecipient(value: unknown): value is string {
+    if (!isNonEmptyString(value)) return false;
+    if (NON_PHONE_JID.test(value.trim())) return isWhatsAppJid(value) && /@(g\.us|lid)$/.test(value.trim());
+    return isValidPhoneNumber(value);
 }
 
 export function toWhatsAppJids(phones: string[]): string[] {

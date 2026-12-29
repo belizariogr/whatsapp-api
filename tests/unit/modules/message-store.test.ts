@@ -176,6 +176,47 @@ describe('modules/message-store', () => {
         }
     });
 
+    test('listChangedMessages continues by change time + row id and never serves unsettled changes', async () => {
+        fake.queue([{ jid: CHAT, lid: '9@lid' }], [
+            { id: 7, message_id: 'A', chat_jid: CHAT, message_timestamp: 50, changed_at: 1000 },
+            { id: 8, message_id: 'B', chat_jid: CHAT, message_timestamp: 40, changed_at: 1000 },
+        ]);
+        const before = Date.now();
+        const page = await store.listChangedMessages(SCOPE, {
+            since: { timestamp: 900, id: 3 }, chatJids: [CHAT], from: null, until: 60, limit: 1,
+        });
+        expect(page).toMatchObject({ hasMore: true, next: { timestamp: 1000, id: 7 } });
+        expect(page.messages.map((m) => m.id)).toEqual(['A']);
+        const { sql, params } = fake.queries[1]!;
+        expect(sql).toContain('ORDER BY m.changed_at ASC, m.id ASC');
+        expect(params).toContain('9@lid'); // the chat may still be stored under its LID
+        const settled = params[3] as number;
+        expect(settled).toBeGreaterThanOrEqual(before - store.CHANGE_SETTLE_MS);
+        expect(settled).toBeLessThanOrEqual(Date.now() - store.CHANGE_SETTLE_MS);
+    });
+
+    test('listChangedMessages: an empty page keeps the position and a future date is pulled back', async () => {
+        const query = { chatJids: null, from: null, until: null, limit: 5 };
+        fake.queue([], []);
+        expect((await store.listChangedMessages(SCOPE, { ...query, since: { timestamp: 900, id: 3 } })).next).toEqual({ timestamp: 900, id: 3 });
+        const { next } = await store.listChangedMessages(SCOPE, { ...query, since: { timestamp: Date.now() + 60_000, id: 0 } });
+        expect(next.timestamp).toBeLessThan(Date.now());
+    });
+
+    test('edits and deletions for everyone are stamped as changes', async () => {
+        const target = { chatJid: CHAT, messageId: 'M1', fromMe: false, senderJid: CHAT };
+        fake.queue({ affectedRows: 1 }, { affectedRows: 1 });
+        await store.updateMessageContent(SCOPE, target, { messageType: 'conversation', text: 'x', mediaType: null, mimetype: null, fileName: null }, 5);
+        expect(fake.queries[0]!.sql).toContain('changed_at = NULL');
+        expect(fake.queries[1]!.sql).toStartWith('UPDATE whatsapp_messages SET changed_at = ?');
+
+        fake.queries.length = 0;
+        fake.queue([{ id: 1, raw: null }]);
+        await store.markMessageDeleted(SCOPE, target);
+        expect(fake.queries.some((q) => q.sql.includes('is_deleted = 1') && q.sql.includes('changed_at = NULL'))).toBe(true);
+        expect(fake.queries.at(-1)!.sql).toStartWith('UPDATE whatsapp_messages SET changed_at = ?');
+    });
+
     test('listChats escapes LIKE wildcards in search', async () => {
         fake.queue([]);
         await store.listChats(SCOPE, { limit: 10, offset: 0, unreadOnly: false, type: null, search: '50%_off!' });
@@ -417,7 +458,7 @@ describe('modules/message-store', () => {
         expect(sql.some((s) => s.startsWith('UPDATE IGNORE whatsapp_messages SET chat_jid = ?'))).toBe(true);
         const reconcile = sql.filter((s) => s.startsWith('UPDATE whatsapp_messages p JOIN whatsapp_messages l'));
         expect(reconcile).toHaveLength(4);
-        expect(reconcile[0]).toContain('SET p.is_deleted = 1, p.text = NULL, p.raw = l.raw');
+        expect(reconcile[0]).toContain('p.is_deleted = 1, p.text = NULL, p.raw = l.raw');
         // a live copy under the LID promotes the phone row (keeping its feed position)
         expect(reconcile[3]).toContain("SET p.source = 'live', p.feed_seq = l.feed_seq");
         expect(reconcile[3]).toContain("p.source = 'history' AND l.source = 'live' AND p.is_deleted = 0");

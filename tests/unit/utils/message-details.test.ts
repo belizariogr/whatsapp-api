@@ -167,3 +167,7 @@ describe('utils/message-content extractMessageDetails', () => {
         expect(extractRevokeTarget({ conversation: 'oi' })).toBeNull();
     });
 });
+
+test('a scheduled message still encrypted is not stored (the real one arrives at its time)', () => {
+    expect(extractMessageDetails({ conditionalRevealMessage: { revealKeyId: 'k' } })).toBeNull();
+});

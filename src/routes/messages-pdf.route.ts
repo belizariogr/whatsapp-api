@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { AuthVariables } from '../middleware/auth.ts';
 import { jsonSuccess } from '../utils/response.ts';
 import { sendPdfMessage } from '../modules/message-sender.ts';
-import { isValidPhoneNumber } from '../utils/phone.ts';
+import { isValidRecipient } from '../utils/phone.ts';
 import { getTenantId } from '../core/services/helpers.ts';
 
 const app = new Hono<{ Variables: AuthVariables }>();
@@ -15,7 +15,7 @@ app.post('/messages/pdf', async (c) => {
         fileName?: string;
         caption?: string;
     }>();
-    if (!isValidPhoneNumber(body.to) || (!body.pdfUrl && !body.pdfBase64)) {
+    if (!isValidRecipient(body.to) || (!body.pdfUrl && !body.pdfBase64)) {
         return c.json(
             { success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid to or pdf source' } },
             400,

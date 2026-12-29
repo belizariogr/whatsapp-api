@@ -3,8 +3,10 @@ import type { AuthVariables } from '../middleware/auth.ts';
 import { jsonError, jsonSuccess } from '../utils/response.ts';
 import { decodeMessageCursor, parseLimit, parseNonNegativeInt } from '../utils/pagination.ts';
 import { resolveChatJid } from '../utils/phone.ts';
+import { parseIsoDateTime } from '../utils/dates.ts';
 import { parseBooleanQueryParam } from '../utils/strings.ts';
 import {
+    getChanges,
     getChatMessages,
     listChats,
     markChatRead,
@@ -21,6 +23,9 @@ const MAX_CHATS_OFFSET = 1_000_000;
 const MAX_SEARCH_LENGTH = 100;
 const DEFAULT_MESSAGES_LIMIT = 50;
 const MAX_MESSAGES_LIMIT = 200;
+const DEFAULT_CHANGES_LIMIT = 200;
+const MAX_CHANGES_LIMIT = 500;
+const MAX_CHANGES_CHATS = 200;
 
 function invalidChat(c: Context) {
     return jsonError(c, 'VALIDATION_ERROR', 'Invalid chat (phone number or JID)', 400);
@@ -54,6 +59,42 @@ app.get('/chats', async (c) => {
         search,
     });
     return jsonSuccess(c, { chats, pagination: { limit, offset: offset ?? 0 } });
+});
+
+/**
+ * What changed (new, edited and deleted messages) since a date or since the previous call,
+ * grouped by chat. `chat` takes one or more phone numbers / JIDs separated by commas.
+ */
+app.get('/chats/changes', async (c) => {
+    const limit = parseLimit(c.req.query('limit'), DEFAULT_CHANGES_LIMIT, MAX_CHANGES_LIMIT);
+    const rawSince = c.req.query('since');
+    const cursor = decodeMessageCursor(rawSince);
+    const sinceDate = cursor === null ? parseIsoDateTime(rawSince) : undefined;
+    const from = parseIsoDateTime(c.req.query('from'));
+    const until = parseIsoDateTime(c.req.query('until'));
+    const chats = (c.req.queries('chat') ?? []).flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean);
+    const chatJids = chats.map(resolveChatJid);
+
+    if (limit === null) return jsonError(c, 'VALIDATION_ERROR', 'Invalid limit', 400);
+    if (sinceDate === null) {
+        return jsonError(c, 'VALIDATION_ERROR', 'Invalid since (ISO 8601 date with time zone, or a nextSince)', 400);
+    }
+    if (from === null || until === null) {
+        return jsonError(c, 'VALIDATION_ERROR', 'Invalid from/until (ISO 8601 date with time zone)', 400);
+    }
+    if (chats.length > MAX_CHANGES_CHATS) {
+        return jsonError(c, 'VALIDATION_ERROR', `Use at most ${MAX_CHANGES_CHATS} chats`, 400);
+    }
+    if (chatJids.includes(null)) return invalidChat(c);
+
+    const page = await getChanges(getTenantId(c), {
+        since: cursor ?? (sinceDate === undefined ? undefined : { timestamp: sinceDate, id: 0 }),
+        chatJids: chatJids.length > 0 ? (chatJids as string[]) : null,
+        from: from === undefined ? null : Math.ceil(from / 1000),
+        until: until === undefined ? null : Math.floor(until / 1000),
+        limit,
+    });
+    return jsonSuccess(c, page);
 });
 
 /** Reads a conversation. `:chat` is a phone number or a JID. */

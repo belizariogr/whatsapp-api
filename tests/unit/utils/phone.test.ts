@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
     isValidPhoneNumber,
+    isValidRecipient,
     normalizePhoneNumber,
     toWhatsAppJid,
     toWhatsAppJids,
@@ -20,6 +21,18 @@ describe('utils/phone', () => {
         expect(isValidPhoneNumber(testPhone)).toBe(true);
         expect(isValidPhoneNumber('123')).toBe(false);
         expect(isValidPhoneNumber('')).toBe(false);
+    });
+
+    test('replies to group and LID chats keep their JID (their digits are not a phone)', () => {
+        expect(toWhatsAppJid('123456789012345@lid')).toBe('123456789012345@lid');
+        expect(toWhatsAppJid('120363041234567890@g.us')).toBe('120363041234567890@g.us');
+        expect(isValidRecipient('123456789012345@lid')).toBe(true);
+        expect(isValidRecipient('120363041234567890@g.us')).toBe(true);
+        expect(isValidRecipient(testPhone)).toBe(true);
+        expect(isValidRecipient('5511999887766@s.whatsapp.net')).toBe(true);
+        expect(isValidRecipient('status@broadcast')).toBe(false);
+        expect(isValidRecipient('123456789012345@newsletter')).toBe(false);
+        expect(() => toWhatsAppJid('status@broadcast')).toThrow('Invalid recipient');
     });
 
     test('toWhatsAppJids', () => {

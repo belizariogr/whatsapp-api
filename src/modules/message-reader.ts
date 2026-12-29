@@ -21,7 +21,7 @@ import {
     sanitizeMimetype,
 } from '../utils/media.ts';
 import { encodeMessageCursor } from '../utils/pagination.ts';
-import { toAccountId } from '../utils/phone.ts';
+import { isGroupJid, toAccountId } from '../utils/phone.ts';
 import { hasAuthenticatedCreds, useDatabaseAuthState } from './auth-state.ts';
 import { whatsappManager } from './connection-manager.ts';
 import * as store from './message-store.ts';
@@ -38,6 +38,9 @@ import {
     WhatsAppNotConnectedError,
     WhatsAppNotLoggedInError,
     isWhatsAppApiError,
+    type ChangesPage,
+    type ChangesQuery,
+    type ChatChanges,
     type ChatMessagesPage,
     type ChatMessagesQuery,
     type ChatSummary,
@@ -183,6 +186,19 @@ export async function getChatMessages(
             after: newest ? newest.cursor : query.after ? encodeMessageCursor(query.after) : null,
         },
     };
+}
+
+/** Chats with messages stored, edited or deleted since a position, holding only those messages. */
+export async function getChanges(tenantId: number, query: ChangesQuery): Promise<ChangesPage> {
+    const scope = await requireScope(tenantId);
+    const { messages, hasMore, next } = await store.listChangedMessages(scope, query);
+    const byChat = Map.groupBy(messages, (message) => message.chatJid);
+    const summaries = new Map((await store.findChats(scope, [...byChat.keys()])).map((chat) => [chat.jid, chat]));
+    const chats = [...byChat].map(([jid, changed]): ChatChanges => ({
+        ...(summaries.get(jid) ?? store.mapChatRow({ jid, is_group: isGroupJid(jid) ? 1 : 0 })),
+        messages: changed.sort((a, b) => a.timestamp - b.timestamp),
+    }));
+    return { chats, nextSince: encodeMessageCursor(next), hasMore };
 }
 
 export async function getMessagesFeed(

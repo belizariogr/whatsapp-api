@@ -22,6 +22,8 @@ export const env = {
     /** Default 1: Bun SQL pode travar com pool MySQL > 1 em queries sequenciais (Windows). */
     databasePoolMax: parseInt(optionalEnv('DATABASE_POOL_MAX', '1'), 10),
     jwtSecretKey: optionalEnv('JWT_SECRET_KEY', 'msdu8nbrdkdhe7'),
+    /** Server-to-server key required to read conversations (header X-Service-Key). Empty = reading disabled. */
+    serviceApiKey: optionalEnv('SERVICE_API_KEY', ''),
     jwtSecretPublicKey: optionalEnv('JWT_SECRET_KEY_PUBLIC', 'msdu8nbrdkdhe7++'),
     jwtAccessTokenTime: parseInt(optionalEnv('JWT_ACCESS_TOKEN_TIME', '10'), 10),
     testTenantId: parseInt(optionalEnv('TEST_TENANT_ID', '0'), 10),
