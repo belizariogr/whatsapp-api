@@ -21,10 +21,11 @@ import {
     sanitizeMimetype,
 } from '../utils/media.ts';
 import { encodeMessageCursor } from '../utils/pagination.ts';
-import { isGroupJid, toAccountId } from '../utils/phone.ts';
+import { canonicalJid, isGroupJid, toAccountId } from '../utils/phone.ts';
 import { hasAuthenticatedCreds, useDatabaseAuthState } from './auth-state.ts';
 import { whatsappManager } from './connection-manager.ts';
 import * as store from './message-store.ts';
+import { announceConversationChange } from './realtime.ts';
 import { runInTenantQueue } from './tenant-queue.ts';
 import { historySyncTracker } from './history-sync.ts';
 import {
@@ -225,6 +226,20 @@ export async function getMessage(
     const stored = await store.getStoredMessage(scope, messageId, await resolveChatFilter(scope, chatJid));
     if (!stored) throw new MessageNotFoundError(messageId);
     return stored.message;
+}
+
+/**
+ * Original message to quote in a reply. Only from the chat it is sent to; the key takes that chat's
+ * JID, since the stored one may be the LID alias of the same contact. The store is searched by the
+ * canonical JID: Brazilian mobiles are sent without the 9th digit but stored with it.
+ */
+export async function getQuotableMessage(tenantId: number, chatJid: string, messageId: string): Promise<WAMessage> {
+    const scope = await requireScope(tenantId);
+    const stored = await store.getStoredMessage(scope, messageId, await resolveChatFilter(scope, canonicalJid(chatJid)));
+    const original = stored?.raw && !stored.message.isDeleted ? parseRawMessage(stored.raw) : null;
+    if (!original?.message) throw new MessageNotFoundError(messageId);
+    const isGroup = chatJid.endsWith('@g.us');
+    return isGroup ? original : { ...original, participant: undefined, key: { ...original.key, remoteJid: chatJid, participant: undefined } };
 }
 
 function mediaContent(message: WAMessage) {
@@ -540,7 +555,7 @@ export async function markChatRead(tenantId: number, chatJid: string): Promise<M
     // read now must stay in the window (acknowledged) for the snapshot's count to reach past them
     const baselinePending = !window.initialized && syncing;
 
-    return runInTenantQueue(tenantId, async () => {
+    const result = await runInTenantQueue(tenantId, async () => {
         // the chat may have been merged into another (LID → phone JID) while the receipts were
         // sent: its window is stale, so only the acknowledged rows leave the merged counter
         const currentJid = (await store.findChat(scope, chat.jid))?.jid ?? chat.jid;
@@ -582,6 +597,9 @@ export async function markChatRead(tenantId: number, chatJid: string): Promise<M
             remainingUnread: refreshed?.unreadCount ?? 0,
         };
     });
+    // a chat marked as unread on the phone has a counter and no message to mark
+    if (result.markedCount > 0 || result.remainingUnread < chat.unreadCount) announceConversationChange(tenantId);
+    return result;
 }
 
 /**

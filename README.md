@@ -119,6 +119,30 @@ Only the backend that decides who may read them holds this key; never send it to
 `SERVICE_API_KEY` on the server these routes answer `503 SERVICE_KEY_NOT_CONFIGURED`; a missing or
 wrong key gets `403 FORBIDDEN`. Login, logout, status and sending need only the JWT.
 
+### Conversation read token
+
+To let an AI agent read **one** conversation directly from this API, the backend that holds
+`SERVICE_API_KEY` signs a short-lived token and gives it to the agent. It replaces both headers above:
+
+```
+Authorization: Bearer <read token>
+```
+
+| Part | Value |
+|---|---|
+| Algorithm | HS256 |
+| Key | `HMAC-SHA256(key = SERVICE_API_KEY, message = "whatsapp-read")`, as lowercase hex text |
+| `aud` | `whatsapp-read` |
+| `id` | Tenant |
+| `chat` | Phone number or JID of the only conversation it reads |
+| `iat` / `exp` | Both required; `exp` a few minutes ahead (never accepted more than 1 hour after `iat`) |
+
+It only works for `GET /chats/:chat/messages` of that chat, `GET /messages/:messageId` and
+`GET /messages/:messageId/media` (always looked up inside that chat). Anything else answers
+`403 FORBIDDEN`. The service key is never handed to the agent, and a browser holding a tenant JWT cannot
+sign a read token. A token cannot be revoked before `exp`, so keep it short. Changing `SERVICE_API_KEY`
+invalidates every read token.
+
 ## Integration guide (BG / MCP)
 
 Start here to consume this API from another backend. It covers the whole flow in order; field-level
@@ -316,7 +340,7 @@ Branch on `error.code`, not on the message or only on the status (`401` has two 
 | 400 | `VALIDATION_ERROR` | Fix the request; do not retry |
 | 401 | `UNAUTHORIZED` | JWT missing, invalid or expired: generate another |
 | 401 | `NOT_LOGGED_IN` | No WhatsApp paired: pause this tenant and ask the user to pair |
-| 403 | `FORBIDDEN` | `X-Service-Key` missing or wrong |
+| 403 | `FORBIDDEN` | `X-Service-Key` missing or wrong, or a read token used outside its conversation |
 | 404 | `CHAT_NOT_FOUND`, `MESSAGE_NOT_FOUND` | Not stored for this tenant (`/chats/changes` returns an empty list instead) |
 | 409 | `QR_PENDING` | Pairing in progress: wait |
 | 409 | `NO_HISTORY_ANCHOR` | No stored message to ask older history from |
@@ -375,6 +399,7 @@ A suggestion, not part of this API. Reads should come from BG's copy, not call t
 | POST | `/messages/link` | Text with link (preview) |
 | POST | `/messages/image` | Image (URL or base64) |
 | POST | `/messages/pdf` | PDF document (URL or base64) |
+| POST | `/messages/media` | Image, audio, voice message or any document (base64) |
 | POST | `/messages/link-button` | External link button |
 | POST | `/messages/bulk` | Send to multiple numbers |
 | GET | `/messages/last-received` | Last received message (tests) |
@@ -385,6 +410,7 @@ A suggestion, not part of this API. Reads should come from BG's copy, not call t
 | POST | `/chats/:chat/history` | Ask the phone for older messages (`?count=` up to 50, async) |
 | GET | `/messages` | Feed for polling (`?since=<seq>`, `?fromMe=`, `?chat=`, `?includeHistory=`, `?limit=`) |
 | GET | `/messages/:messageId` | Single stored message (`?chat=` to disambiguate) |
+| GET | `/events` | WebSocket: notice that an individual conversation of the tenant changed |
 | GET | `/messages/:messageId/media` | Download media as an attachment (up to 100 MB), or `?type=json` for base64 (up to 16 MB) |
 
 ### Connection
@@ -491,6 +517,8 @@ WhatsApp only identifies by LID (`...@lid`), so the `jid` of a conversation can 
 { "to": "5511999999999", "text": "Hello!" }
 ```
 
+Optional `quotedMessageId`: id of a stored message of the same chat, sent as a reply to it (`MESSAGE_NOT_FOUND` when it is not stored).
+
 #### Link — `POST /messages/link`
 
 ```json
@@ -521,6 +549,23 @@ Or with base64: `"imageBase64": "<base64>"`
 ```
 
 Or with base64: `"pdfBase64": "<base64>"`. Without `fileName`, the document is sent as `document.pdf`.
+
+#### Media — `POST /messages/media`
+
+```json
+{
+  "to": "5511999999999",
+  "type": "document",
+  "base64": "<base64>",
+  "mimetype": "application/vnd.ms-excel",
+  "fileName": "prices.xls",
+  "caption": "Optional caption"
+}
+```
+
+- `type`: `image`, `audio` or `document` (`fileName` required). Audio has no caption.
+- `voice: true` sends the audio as a voice message: `mimetype` `audio/ogg; codecs=opus`. Optional `seconds` with its length.
+- Optional `quotedMessageId`, as in text messages.
 
 #### Link button — `POST /messages/link-button`
 
@@ -746,6 +791,14 @@ linked phone (it must be online) for up to 50 messages older than the oldest sto
 `202` with a `requestId`; the messages arrive asynchronously — list the chat again after a few
 seconds.
 
+#### Realtime notices — `GET /events` (WebSocket)
+
+For the BG frontend. Browsers cannot set headers on a WebSocket, so the tenant JWT goes as the second
+subprotocol: `new WebSocket(url, ['whatsapp-events', jwt])`. Each message is
+`{"type":"conversations_changed"}` — no phone, name or text; the client re-reads through the BG backend.
+At most one notice per second (the first goes at once); group chats and history sync send none. The
+socket closes when the JWT expires. A proxy in front of the API must forward the `Upgrade` header.
+
 ### Response format
 
 Success:
@@ -834,6 +887,7 @@ src/
 ├── app.ts                   # Hono app (middlewares + routes)
 ├── config/env.ts            # Environment variables
 ├── core/services/token.ts   # JWT validation (do not change contract)
+├── core/services/read-token.ts # Read token of one conversation (validation only)
 ├── db/
 │   ├── client.ts
 │   └── migrations/

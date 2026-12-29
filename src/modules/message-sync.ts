@@ -32,6 +32,7 @@ import {
 import { canonicalJid, toAccountId } from '../utils/phone.ts';
 import { historySyncTracker, type HistorySyncTracker } from './history-sync.ts';
 import * as store from './message-store.ts';
+import { announceConversationChange } from './realtime.ts';
 import { runExclusive, runInTenantQueue, TaskDroppedError, type QueueLane } from './tenant-queue.ts';
 
 /**
@@ -370,7 +371,12 @@ export class MessageSync {
         return account ? { tenantId: this.tenantId, account } : null;
     }
 
-    private enqueue(label: string, task: (scope: store.StoreScope) => Promise<void>): Promise<void> {
+    /** `chats`: chats the task changes; an individual one tells the tenant's browsers (`realtime.ts`). */
+    private enqueue(
+        label: string,
+        task: (scope: store.StoreScope) => Promise<void>,
+        chats: (string | null | undefined)[] = [],
+    ): Promise<void> {
         if (!this.isSessionCurrent()) return Promise.resolve();
         return enqueueTenantTask(this.tenantId, label, async () => {
             if (!this.isSessionCurrent()) return;
@@ -381,6 +387,9 @@ export class MessageSync {
             }
             await task(scope);
             await this.reconcileDiscoveredLids(scope);
+            if (chats.some((jid) => isPnUser(jid ?? undefined) || isLidUser(jid ?? undefined))) {
+                announceConversationChange(this.tenantId);
+            }
         });
     }
 
@@ -1149,7 +1158,7 @@ export class MessageSync {
         ev.on('messages.upsert', ({ messages }) => {
             void this.enqueue('messages.upsert', async (scope) => {
                 await this.storeMessages(scope, messages, 'live');
-            });
+            }, messages.map(({ key }) => key.remoteJid));
         });
 
         ev.on('messages.update', (updates) => {
@@ -1157,7 +1166,7 @@ export class MessageSync {
                 for (const update of updates) {
                     await this.safely('message update', () => this.applyMessageUpdate(scope, update));
                 }
-            });
+            }, updates.map(({ key }) => key.remoteJid));
         });
 
         ev.on('message-receipt.update', (receipts) => {
@@ -1165,11 +1174,15 @@ export class MessageSync {
                 for (const receipt of receipts) {
                     await this.safely('receipt', () => this.applyReceipt(scope, receipt));
                 }
-            });
+            }, receipts.map(({ key }) => key.remoteJid));
         });
 
         ev.on('messages.delete', (payload) => {
-            void this.enqueue('messages.delete', (scope) => this.applyMessagesDelete(scope, payload));
+            void this.enqueue(
+                'messages.delete',
+                (scope) => this.applyMessagesDelete(scope, payload),
+                'keys' in payload ? payload.keys.map(({ remoteJid }) => remoteJid) : [payload.jid],
+            );
         });
 
         ev.on('chats.upsert', (chats) => {
@@ -1189,7 +1202,7 @@ export class MessageSync {
                 for (const update of updates) {
                     await this.safely('chat update', () => this.applyChatUpdate(scope, update));
                 }
-            });
+            }, updates.map(({ id }) => id));
         });
 
         ev.on('chats.delete', (ids) => {

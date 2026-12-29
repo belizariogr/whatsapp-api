@@ -13,9 +13,11 @@ function digest(value: string): Buffer {
  * Restricts a route to the backend that calls this API. The JWT alone only proves the tenant: any
  * employee's browser holds one, so stored conversations also require this server-to-server key
  * (the caller checks the user's permission). Without a configured key the routes stay closed.
+ * A conversation read token already proves it: only the holder of the key can sign one (`auth.ts`).
  */
 export function requireServiceKey(expected: string = env.serviceApiKey) {
     return async (c: Context, next: Next) => {
+        if (c.get('readChatJid')) return await next();
         if (!expected) {
             return jsonError(c, 'SERVICE_KEY_NOT_CONFIGURED', 'SERVICE_API_KEY is not configured on the server', 503);
         }

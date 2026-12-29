@@ -63,6 +63,9 @@ Multi-tenant WhatsApp API built with **Bun**, **Hono**, and **Baileys 7** (`@whi
   (newest stored row) and `history_cleared_at` (processing time, history copies only). Both are
   enforced in the same per-batch transaction as every insert, which also recomputes the chat's
   `last_message_at` from the rows that remain, so late copies never resurrect content.
+- `realtime.ts`: `GET /events` WebSocket, handled in `index.ts` before Hono. It only says that an
+  individual conversation of the tenant changed; never add content to it (any employee's browser holds
+  the JWT). `MessageSync.enqueue` announces after the task, from the chats passed to it.
 - `session-guard.ts`: logout/invalidation bumps a per-tenant generation; a connection attempt that
   started earlier never opens a socket nor saves credentials.
   Clearing a chat on the phone is NOT propagated (Baileys 7.3.1 emits no event for it — see TODO).
@@ -151,6 +154,7 @@ tests/
 | POST | `/whatsapp/messages/text` | Plain text |
 | POST | `/whatsapp/messages/link` | Text with link (preview) |
 | POST | `/whatsapp/messages/image` | Image (URL or base64) |
+| POST | `/whatsapp/messages/media` | Image, audio, voice message or any document (base64) |
 | POST | `/whatsapp/messages/link-button` | External link button |
 | POST | `/whatsapp/messages/bulk` | Send to multiple numbers |
 | GET | `/whatsapp/messages/last-received` | Last received message (tests) |
@@ -167,6 +171,11 @@ tests/
 All `/whatsapp/*` routes require the `Authorization: Bearer <JWT>` header. Reading conversations
 (`/chats/*` and `GET /messages*`) also requires `X-Service-Key` (`SERVICE_API_KEY`), because the JWT
 reaches browsers. There is no public route and no route that issues tokens.
+
+`read-token.ts` validates the read token the calling backend signs for an AI agent (key derived from
+`SERVICE_API_KEY`, one tenant, one chat, short life; README "Conversation read token"). `authMiddleware`
+accepts it only for the paths in `readTokenAllows` and sets `readChatJid`; reading handlers must use that
+chat. A new reading route stays closed to read tokens unless it is added there with its chat check.
 
 ## Useful commands
 

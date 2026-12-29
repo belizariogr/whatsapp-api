@@ -14,12 +14,17 @@ try {
 }
 
 const { createApp } = await import('./app.ts');
+const { eventsWebSocket, upgradeEvents } = await import('./modules/realtime.ts');
 const app = createApp();
 
 try {
     Bun.serve({
         port: env.port,
-        fetch: app.fetch,
+        fetch: (request, server) => {
+            const events = upgradeEvents(request, server);
+            return events === null ? app.fetch(request) : events;
+        },
+        websocket: eventsWebSocket,
     });
 } catch (error) {
     const code = error instanceof Error && 'code' in error ? String(error.code) : '';

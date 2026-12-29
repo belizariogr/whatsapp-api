@@ -131,11 +131,30 @@ export function isWhatsAppApiError(error: unknown): error is WhatsAppApiError {
 export interface SendTextPayload {
     to: string;
     text: string;
+    /** Stored message of the same chat that this text replies to. */
+    quotedMessageId?: string;
 }
 
 export interface SendLinkPayload {
     to: string;
     text: string;
+}
+
+export interface SendMediaPayload {
+    to: string;
+    type: 'image' | 'audio' | 'document';
+    base64: string;
+    mimetype: string;
+    /** Required for documents. */
+    fileName?: string;
+    /** Images and documents only: WhatsApp has no audio caption. */
+    caption?: string;
+    /** Audio recorded in the app, shown as a voice message (Ogg/Opus). */
+    voice?: boolean;
+    /** Audio length; without it, it is read from the file. */
+    seconds?: number;
+    /** Stored message of the same chat that this file replies to. */
+    quotedMessageId?: string;
 }
 
 export interface SendImagePayload {

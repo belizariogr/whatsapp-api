@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { EventEmitter } from 'node:events';
 import type { WAMessage } from '@whiskeysockets/baileys';
 import * as store from '../../../src/modules/message-store.ts';
+import * as realtime from '../../../src/modules/realtime.ts';
 import {
     buildMessageUpsert,
     clearTenantStore,
@@ -113,6 +114,23 @@ describe('modules/message-sync', () => {
 
     afterEach(() => {
         while (spies.length) spies.pop()!.mockRestore();
+    });
+
+    test('announces changes of individual chats, not of groups', async () => {
+        const announce = spyOn(realtime, 'announceConversationChange').mockImplementation(() => undefined);
+        try {
+            const { emit } = createSync();
+            emit('messages.upsert', { type: 'notify', messages: [message({ key: { remoteJid: GROUP, id: 'G1' }, message: { conversation: '1' } })] });
+            emit('chats.update', [{ id: GROUP, unreadCount: 1 }]);
+            await flush();
+            expect(announce).toHaveBeenCalledTimes(0);
+            emit('messages.upsert', { type: 'notify', messages: [message({ key: { remoteJid: CONTACT_LID, id: 'A1' }, message: { conversation: '1' } })] });
+            emit('chats.update', [{ id: CONTACT_PN, unreadCount: 0 }]);
+            await flush();
+            expect(announce.mock.calls).toEqual([[TENANT], [TENANT]]);
+        } finally {
+            announce.mockRestore();
+        }
     });
 
     test('JidResolver canonicalizes phone JIDs and maps LIDs', async () => {
