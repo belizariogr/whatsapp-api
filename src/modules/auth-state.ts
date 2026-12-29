@@ -40,8 +40,10 @@ export async function useDatabaseAuthState(tenantId: number) {
     };
 
     const readKey = async (category: string, id: string) => {
+        // As text: the driver may already decode a JSON column, and decoding a stored string twice
+        // turned the phone/LID of `lid-mapping` into a number, which breaks Baileys.
         const rows = await db`
-            SELECT value FROM whatsapp_auth_keys
+            SELECT CAST(value AS CHAR) AS value FROM whatsapp_auth_keys
             WHERE tenant_id = ${tenantId} AND category = ${category} AND key_id = ${fixKeyName(id)}
         `;
         if (rows.length === 0) return null;
