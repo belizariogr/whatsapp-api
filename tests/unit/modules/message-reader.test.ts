@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { BufferJSON, getMediaKeys, type WAMessage, type WASocket } from '@whiskeysockets/baileys';
 import * as authState from '../../../src/modules/auth-state.ts';
 import * as store from '../../../src/modules/message-store.ts';
+import * as realtime from '../../../src/modules/realtime.ts';
 import { whatsappManager } from '../../../src/modules/connection-manager.ts';
 import { historySyncTracker } from '../../../src/modules/history-sync.ts';
 import {
@@ -11,6 +12,7 @@ import {
     getChatMessages,
     getMessage,
     getMessagesFeed,
+    getQuotableMessage,
     markChatRead,
     parseRawMessage,
     MAX_MEDIA_FILE_BYTES,
@@ -435,6 +437,24 @@ describe('modules/message-reader', () => {
         expect(spies.arrivals).toHaveBeenCalledWith(SCOPE, CHAT_JID, 9);
     });
 
+    test('markChatRead: a chat marked as unread on the phone is announced once, when its counter clears', async () => {
+        loggedIn();
+        let unreadCount = 1;
+        track(spyOn(store, 'findChat').mockImplementation(async () => ({ ...chat, unreadCount })));
+        const spies = markReadSpies(win({ oldest: { timestamp: 50, id: 5 }, snapshotMaxId: 9 }), 0);
+        spies.arrivals.mockImplementation(async () => {
+            unreadCount = 0;
+        });
+        const announce = track(spyOn(realtime, 'announceConversationChange').mockImplementation(() => undefined));
+
+        expect(await markChatRead(1, CHAT_JID)).toEqual({ chatJid: CHAT_JID, markedCount: 0, remainingUnread: 0 });
+        expect(announce).toHaveBeenCalledTimes(1);
+
+        // nothing changed: no new announcement, so screens never loop
+        await markChatRead(1, CHAT_JID);
+        expect(announce).toHaveBeenCalledTimes(1);
+    });
+
     test('requestChatHistory anchors on the oldest message (timestamp in ms) and caps count', async () => {
         loggedIn();
         track(spyOn(store, 'findChat').mockResolvedValue(chat));
@@ -628,5 +648,16 @@ describe('modules/message-reader', () => {
         await markChatRead(1, CHAT_JID);
         expect(spies.arrivals).toHaveBeenCalledWith(SCOPE, CHAT_JID, 3);
         expect(spies.acknowledge).not.toHaveBeenCalled();
+    });
+
+    test('getQuotableMessage finds the message of a Brazilian mobile sent without the 9th digit', async () => {
+        loggedIn();
+        const sendJid = '551188887777@s.whatsapp.net';
+        const findChat = track(spyOn(store, 'findChat').mockResolvedValue(chat));
+        const get = track(spyOn(store, 'getStoredMessage').mockResolvedValue({ message: storedMessage(1, 1700000000), raw: raw('M1') }));
+        const quoted = await getQuotableMessage(1, sendJid, 'M1');
+        expect(findChat).toHaveBeenCalledWith(SCOPE, CHAT_JID);
+        expect(get).toHaveBeenCalledWith(SCOPE, 'M1', CHAT_JID);
+        expect(quoted.key).toMatchObject({ id: 'M1', remoteJid: sendJid });
     });
 });

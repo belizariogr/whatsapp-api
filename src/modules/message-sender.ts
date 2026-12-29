@@ -1,4 +1,5 @@
 import type { AnyMessageContent, WASocket } from '@whiskeysockets/baileys';
+import { getQuotableMessage } from './message-reader.ts';
 import { whatsappManager } from './connection-manager.ts';
 import {
     buildCtaUrlButton,
@@ -10,6 +11,7 @@ import type {
     SendImagePayload,
     SendLinkButtonPayload,
     SendLinkPayload,
+    SendMediaPayload,
     SendPdfPayload,
     SendResult,
     SendTextPayload,
@@ -25,7 +27,10 @@ export async function sendTextMessage(
 ): Promise<SendResult> {
     const socket = await ensureConnected(tenantId);
     const jid = toWhatsAppJid(payload.to);
-    const result = await socket.sendMessage(jid, { text: payload.text });
+    const quoted = payload.quotedMessageId
+        ? await getQuotableMessage(tenantId, jid, payload.quotedMessageId)
+        : undefined;
+    const result = await socket.sendMessage(jid, { text: payload.text }, ...(quoted ? [{ quoted }] : []));
     return {
         to: payload.to,
         jid,
@@ -43,6 +48,36 @@ export async function sendLinkMessage(
     const result = await socket.sendMessage(jid, {
         text: payload.text,
     });
+    return {
+        to: payload.to,
+        jid,
+        messageId: result?.key.id ?? undefined,
+        success: true,
+    };
+}
+
+function mediaContent(payload: SendMediaPayload): AnyMessageContent {
+    const file = Buffer.from(payload.base64, 'base64');
+    if (!file.length) throw new Error('Empty file');
+    const { mimetype, seconds } = payload;
+    const caption = payload.caption || undefined;
+    if (payload.type === 'image') return { image: file, mimetype, caption };
+    if (payload.type === 'audio') return { audio: file, mimetype, ptt: payload.voice === true, ...(seconds === undefined ? {} : { seconds }) };
+    return { document: file, mimetype, fileName: payload.fileName, caption };
+}
+
+/** Image, audio or any document, optionally as a reply to a stored message. */
+export async function sendMediaMessage(
+    tenantId: number,
+    payload: SendMediaPayload,
+): Promise<SendResult> {
+    const content = mediaContent(payload);
+    const socket = await ensureConnected(tenantId);
+    const jid = toWhatsAppJid(payload.to);
+    const quoted = payload.quotedMessageId
+        ? await getQuotableMessage(tenantId, jid, payload.quotedMessageId)
+        : undefined;
+    const result = await socket.sendMessage(jid, content, ...(quoted ? [{ quoted }] : []));
     return {
         to: payload.to,
         jid,

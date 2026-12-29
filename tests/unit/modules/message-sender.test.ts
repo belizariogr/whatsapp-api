@@ -35,12 +35,19 @@ mock.module('../../../src/modules/connection-manager.ts', () => ({
     }),
 }));
 
+const mockQuotable = mock((_tenant: number, _jid: string, id: string) =>
+    id === 'fora' ? Promise.reject(new Error('Message not found')) : Promise.resolve({ key: { id, remoteJid: testJid }, message: { conversation: 'Oi' } }),
+);
+const realReader = { ...(await import('../../../src/modules/message-reader.ts')) };
+mock.module('../../../src/modules/message-reader.ts', () => ({ ...realReader, getQuotableMessage: mockQuotable }));
+
 const {
     sendTextMessage,
     sendLinkMessage,
     sendLinkButtonMessage,
     sendBulkMessage,
     sendImageMessage,
+    sendMediaMessage,
     sendPdfMessage,
 } = await import('../../../src/modules/message-sender.ts');
 
@@ -77,6 +84,32 @@ describe('modules/whatsapp/message-sender', () => {
         expectSendResult(result);
         expect(mockSendMessage).toHaveBeenCalledTimes(1);
         expect(mockRelayMessage).toHaveBeenCalledTimes(0);
+    });
+
+    test('sendTextMessage quotes a message of the same chat and does not send when it is missing', async () => {
+        await sendTextMessage(1, { to: testPhone, text: 'About that', quotedMessageId: 'A1' });
+        expect(mockQuotable.mock.calls.at(-1)).toEqual([1, testJid, 'A1']);
+        expect((mockSendMessage.mock.calls[0] as unknown[])[2]).toMatchObject({ quoted: { key: { id: 'A1' } } });
+        mockSendMessage.mockClear();
+        expect(sendTextMessage(1, { to: testPhone, text: 'x', quotedMessageId: 'fora' })).rejects.toThrow('Message not found');
+        expect(mockSendMessage).toHaveBeenCalledTimes(0);
+    });
+
+    test('sendMediaMessage sends image, voice message and document, and quotes', async () => {
+        const base64 = Buffer.from('file').toString('base64');
+        await sendMediaMessage(1, { to: testPhone, type: 'image', base64, mimetype: 'image/png', caption: 'Look' });
+        await sendMediaMessage(1, { to: testPhone, type: 'audio', base64, mimetype: 'audio/ogg; codecs=opus', voice: true, seconds: 3, caption: 'ignored' });
+        const result = await sendMediaMessage(1, { to: testPhone, type: 'document', base64, mimetype: 'text/csv', fileName: 'a.csv', quotedMessageId: 'A1' });
+        expectSendResult(result);
+        const calls = mockSendMessage.mock.calls as unknown[][];
+        expect(calls.map((call) => call[1])).toEqual([
+            { image: Buffer.from('file'), mimetype: 'image/png', caption: 'Look' },
+            { audio: Buffer.from('file'), mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: 3 },
+            { document: Buffer.from('file'), mimetype: 'text/csv', fileName: 'a.csv', caption: undefined },
+        ]);
+        expect(calls[0]![2]).toBeUndefined();
+        expect(calls[2]![2]).toMatchObject({ quoted: { key: { id: 'A1' } } });
+        expect(sendMediaMessage(1, { to: testPhone, type: 'image', base64: '%', mimetype: 'image/png' })).rejects.toThrow('Empty file');
     });
 
     test('sendLinkMessage returns SendResult', async () => {

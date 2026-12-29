@@ -18,8 +18,10 @@ const DEFAULT_FEED_LIMIT = 100;
 const MAX_FEED_LIMIT = 500;
 const MAX_MESSAGE_ID_LENGTH = 128;
 
-/** Optional `?chat=` (phone or JID): undefined when absent, null when invalid. */
+/** Optional `?chat=` (phone or JID): undefined when absent, null when invalid. A read token always reads its own chat. */
 function optionalChat(c: Context): string | null | undefined {
+    const readChatJid: string | undefined = c.get('readChatJid');
+    if (readChatJid) return readChatJid;
     const raw = c.req.query('chat')?.trim();
     if (!raw) return undefined;
     return resolveChatJid(raw);

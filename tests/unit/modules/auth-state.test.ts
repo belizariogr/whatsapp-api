@@ -59,6 +59,15 @@ describe('modules/whatsapp/auth-state', () => {
             expect(listQueries[1]!.params).toEqual([9, 'message-secret', 500, 500]);
         });
 
+        test('a stored phone/LID is read back as text, straight from the column text', async () => {
+            fake.queue([]); // creds
+            const { state } = await useDatabaseAuthState(9);
+            fake.queue([{ value: '"123456789012345"' }]);
+
+            expect(await state.keys.get('lid-mapping', ['5511988887777'])).toEqual({ '5511988887777': '123456789012345' });
+            expect(fake.queries.at(-1)!.sql).toContain('CAST(value AS CHAR)');
+        });
+
         test('stops after a short page', async () => {
             fake.queue([]); // creds
             const { state } = await useDatabaseAuthState(3);

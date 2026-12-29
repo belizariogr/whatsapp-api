@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
+    canonicalJid,
     isValidPhoneNumber,
     isValidRecipient,
     normalizePhoneNumber,
+    resolveChatJid,
     toWhatsAppJid,
     toWhatsAppJids,
 } from '../../../src/utils/phone.ts';
@@ -46,6 +48,18 @@ describe('utils/phone', () => {
     test('toWhatsAppJid strips ninth digit from Brazilian mobile numbers', () => {
         expect(toWhatsAppJid('5511999887766')).toBe('551199887766@s.whatsapp.net');
         expect(toWhatsAppJid('+55 (11) 99988-7766')).toBe('551199887766@s.whatsapp.net');
+    });
+
+    test('toWhatsAppJid keeps the ninth digit when the number never had an 8-digit form', () => {
+        expect(toWhatsAppJid('5511951234567')).toBe('5511951234567@s.whatsapp.net');
+        expect(toWhatsAppJid('5511960001122')).toBe('551160001122@s.whatsapp.net');
+    });
+
+    test('a message sent to a Brazilian mobile is stored in the chat the reader resolves', () => {
+        for (const next of '0123456789') {
+            const phone = `55119${next}1234567`;
+            expect(canonicalJid(toWhatsAppJid(phone))).toBe(resolveChatJid(phone)!);
+        }
     });
 
     test('toWhatsAppJid keeps Brazilian landline and already-normalized numbers', () => {
