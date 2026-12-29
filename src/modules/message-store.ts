@@ -4,6 +4,7 @@ import { encodeMessageCursor } from '../utils/pagination.ts';
 import { jidToPhoneNumber } from '../utils/phone.ts';
 import { clampLength, escapeLikePattern } from '../utils/strings.ts';
 import type {
+    ChangesQuery,
     ChatMessagesQuery,
     ChatSummary,
     ListChatsFilters,
@@ -142,6 +143,15 @@ const READ_RANK = 5;
 const SAME_AUTHOR = '(from_me <=> VALUES(from_me) AND sender_jid <=> VALUES(sender_jid))';
 
 const MESSAGE_ON_DUPLICATE = `
+    -- first: it compares the stored values before the assignments below replace them
+    changed_at = IF(
+        ${SAME_AUTHOR} AND is_deleted = 0 AND (
+            (source = 'history' AND VALUES(source) = 'live')
+            OR NOT (media_type <=> VALUES(media_type))
+            OR (edited_at IS NULL AND NOT (text <=> VALUES(text) AND message_type <=> VALUES(message_type)))
+        ),
+        NULL, changed_at
+    ),
     message_timestamp = IF(${SAME_AUTHOR}, LEAST(message_timestamp, VALUES(message_timestamp)), message_timestamp),
     push_name = IF(${SAME_AUTHOR}, COALESCE(VALUES(push_name), push_name), push_name),
     status = IF(${SAME_AUTHOR} AND ${STATUS_RANK_SQL('VALUES(status)')} > ${STATUS_RANK_SQL('status')}, VALUES(status), status),
@@ -746,6 +756,25 @@ async function recomputeLastMessageAt(sql: Sql, scope: StoreScope, jids: string[
  * Upserts messages in batches. A failing batch is retried row by row so one bad record
  * never drops the rest. Returns the number of messages that could not be stored.
  */
+const CHANGED_AT_BATCH_SIZE = 500;
+
+/**
+ * Stamps the messages whose content changed (`changed_at` NULL). Done after the write, in short
+ * statements, so a change becomes visible right after its time was taken: readers only look
+ * CHANGE_SETTLE_MS back and never skip a change that was still being committed.
+ */
+async function assignChangedAt(scope: StoreScope): Promise<void> {
+    const db = getDb();
+    let changed: number;
+    do {
+        changed = affectedRows(await db`
+            UPDATE whatsapp_messages SET changed_at = ${Date.now()}
+            WHERE tenant_id = ${scope.tenantId} AND account = ${scope.account} AND changed_at IS NULL
+            ORDER BY id LIMIT ${CHANGED_AT_BATCH_SIZE}
+        `);
+    } while (changed >= CHANGED_AT_BATCH_SIZE);
+}
+
 /** Gives every newly stored (or newly live) message of the account its feed position. */
 async function assignFeedSeq(scope: StoreScope): Promise<void> {
     const db = getDb();
@@ -754,6 +783,7 @@ async function assignFeedSeq(scope: StoreScope): Promise<void> {
         WHERE tenant_id = ${scope.tenantId} AND account = ${scope.account} AND feed_seq IS NULL
         ORDER BY id
     `;
+    await assignChangedAt(scope);
 }
 
 /**
@@ -772,7 +802,7 @@ export async function insertMessagesIfAbsent(scope: StoreScope, messages: Messag
             for (const message of batch) {
                 if (message.source !== 'live') continue;
                 await tx`
-                    UPDATE whatsapp_messages SET source = 'live', feed_seq = NULL
+                    UPDATE whatsapp_messages SET source = 'live', feed_seq = NULL, changed_at = NULL
                     WHERE tenant_id = ${scope.tenantId} AND account = ${scope.account}
                       AND chat_jid = ${message.chatJid} AND message_id = ${message.messageId}
                       AND from_me = ${message.fromMe ? 1 : 0}
@@ -889,14 +919,17 @@ export async function updateMessageContent(
             media_type = COALESCE(${content.mediaType}, media_type),
             mimetype = COALESCE(${clampLength(content.mimetype, LIMITS.mimetype)}, mimetype),
             file_name = COALESCE(${clampLength(content.fileName, LIMITS.fileName)}, file_name),
-            edited_at = ${editedAtMs}
+            edited_at = ${editedAtMs},
+            changed_at = NULL
         WHERE tenant_id = ${scope.tenantId} AND account = ${scope.account}
           AND chat_jid = ${target.chatJid} AND message_id = ${target.messageId} AND is_deleted = 0
           AND (${boolParam(target.fromMe)} IS NULL OR from_me = ${boolParam(target.fromMe)})
           AND (${target.senderJid} IS NULL OR sender_jid = ${target.senderJid})
           AND (edited_at IS NULL OR edited_at < ${editedAtMs})
     `;
-    return affectedRows(result) > 0;
+    const updated = affectedRows(result) > 0;
+    if (updated) await assignChangedAt(scope).catch(() => undefined);
+    return updated;
 }
 
 /** "Delete for everyone": keeps the row (so the agent sees it was deleted) but drops content. */
@@ -922,7 +955,7 @@ function keyOnlyRaw(raw: unknown): string | null {
 
 export async function markMessageDeleted(scope: StoreScope, target: MessageTarget): Promise<boolean> {
     const db = getDb();
-    return db.begin(async (tx) => {
+    const wasDeleted = await db.begin(async (tx) => {
         const rows: Row[] = await tx`
             SELECT id, raw FROM whatsapp_messages
             WHERE tenant_id = ${scope.tenantId} AND account = ${scope.account}
@@ -938,7 +971,8 @@ export async function markMessageDeleted(scope: StoreScope, target: MessageTarge
             await tx`
                 UPDATE whatsapp_messages
                 SET is_deleted = 1, text = NULL, raw = ${keyOnlyRaw(row.raw)},
-                    media_type = NULL, mimetype = NULL, file_name = NULL, file_length = NULL
+                    media_type = NULL, mimetype = NULL, file_name = NULL, file_length = NULL,
+                    changed_at = NULL
                 WHERE id = ${Number(row.id)} AND tenant_id = ${scope.tenantId} AND account = ${scope.account}
             `;
         }
@@ -947,6 +981,8 @@ export async function markMessageDeleted(scope: StoreScope, target: MessageTarge
         if (deleted) await recomputeLastMessageAt(tx, scope, [target.chatJid]);
         return deleted;
     });
+    if (wasDeleted) await assignChangedAt(scope).catch(() => undefined);
+    return wasDeleted;
 }
 
 
@@ -1056,7 +1092,8 @@ export async function mergeLidIntoPhoneJid(scope: StoreScope, lid: string, pn: s
             JOIN whatsapp_messages l
                 ON l.tenant_id = p.tenant_id AND l.account = p.account AND l.message_id = p.message_id
                AND l.from_me = p.from_me AND l.sender_jid <=> p.sender_jid AND l.chat_jid = ${lid}
-            SET p.is_deleted = 1, p.text = NULL, p.raw = l.raw,
+            SET p.changed_at = IF(p.is_deleted = 0, NULL, p.changed_at),
+                p.is_deleted = 1, p.text = NULL, p.raw = l.raw,
                 p.media_type = NULL, p.mimetype = NULL, p.file_name = NULL, p.file_length = NULL
             WHERE p.tenant_id = ${tenantId} AND p.account = ${account} AND p.chat_jid = ${pn}
               AND l.is_deleted = 1
@@ -1066,7 +1103,7 @@ export async function mergeLidIntoPhoneJid(scope: StoreScope, lid: string, pn: s
             JOIN whatsapp_messages l
                 ON l.tenant_id = p.tenant_id AND l.account = p.account AND l.message_id = p.message_id
                AND l.from_me = p.from_me AND l.sender_jid <=> p.sender_jid AND l.chat_jid = ${lid}
-            SET p.text = l.text, p.message_type = l.message_type, p.edited_at = l.edited_at
+            SET p.text = l.text, p.message_type = l.message_type, p.edited_at = l.edited_at, p.changed_at = NULL
             WHERE p.tenant_id = ${tenantId} AND p.account = ${account} AND p.chat_jid = ${pn}
               AND p.is_deleted = 0 AND l.edited_at IS NOT NULL
               AND (p.edited_at IS NULL OR l.edited_at > p.edited_at)
@@ -1087,12 +1124,12 @@ export async function mergeLidIntoPhoneJid(scope: StoreScope, lid: string, pn: s
             JOIN whatsapp_messages l
                 ON l.tenant_id = p.tenant_id AND l.account = p.account AND l.message_id = p.message_id
                AND l.from_me = p.from_me AND l.sender_jid <=> p.sender_jid AND l.chat_jid = ${lid}
-            SET p.source = 'live', p.feed_seq = l.feed_seq
+            SET p.source = 'live', p.feed_seq = l.feed_seq, p.changed_at = NULL
             WHERE p.tenant_id = ${tenantId} AND p.account = ${account} AND p.chat_jid = ${pn}
               AND p.source = 'history' AND l.source = 'live' AND p.is_deleted = 0
         `;
         await tx`
-            UPDATE IGNORE whatsapp_messages SET chat_jid = ${pn}
+            UPDATE IGNORE whatsapp_messages SET chat_jid = ${pn}, changed_at = NULL
             WHERE tenant_id = ${tenantId} AND account = ${account} AND chat_jid = ${lid}
         `;
         await tx`
@@ -1351,6 +1388,66 @@ export async function listMessagesSince(
     `;
     const hasMore = rows.length > query.limit;
     return { messages: rows.slice(0, query.limit).map(mapMessageRow), hasMore };
+}
+
+/** A change is served only this long after its time was taken (see assignChangedAt). */
+export const CHANGE_SETTLE_MS = 5_000;
+
+/** Every identity (LID ↔ phone JID) the given chats may be stored under. */
+async function withOtherIdentities(scope: StoreScope, jids: string[]): Promise<string[]> {
+    const db = getDb();
+    const rows: Row[] = await db`
+        SELECT jid, lid FROM whatsapp_contacts
+        WHERE tenant_id = ${scope.tenantId} AND account = ${scope.account} AND lid IS NOT NULL
+          AND (jid IN ${db(jids)} OR lid IN ${db(jids)})
+    `;
+    return [...new Set([...jids, ...rows.flatMap((row) => [String(row.jid), String(row.lid)])])];
+}
+
+/**
+ * Messages stored, edited or deleted after `since`, in the order they changed. `next` is the
+ * position to continue from.
+ */
+export async function listChangedMessages(
+    scope: StoreScope,
+    query: ChangesQuery,
+): Promise<{ messages: StoredMessage[]; hasMore: boolean; next: { timestamp: number; id: number } }> {
+    const db = getDb();
+    const settled = Date.now() - CHANGE_SETTLE_MS;
+    // a date ahead of the settled time would skip what is about to be served
+    const since = query.since && query.since.timestamp <= settled
+        ? query.since
+        : { timestamp: query.since ? settled : 0, id: 0 };
+    const jids = query.chatJids ? await withOtherIdentities(scope, query.chatJids) : null;
+    const rows: Row[] = await db`
+        ${db.unsafe(MESSAGE_SELECT.replace('m.edited_at,', 'm.edited_at, m.changed_at,'))}
+        WHERE m.tenant_id = ${scope.tenantId} AND m.account = ${scope.account}
+          AND m.changed_at >= ${since.timestamp} AND m.changed_at <= ${settled}
+          AND (m.changed_at > ${since.timestamp} OR m.id > ${since.id})
+          AND (${jids ? 0 : 1} = 1 OR m.chat_jid IN ${db(jids ?? [''])})
+          AND (${query.from} IS NULL OR m.message_timestamp >= ${query.from})
+          AND (${query.until} IS NULL OR m.message_timestamp <= ${query.until})
+        ORDER BY m.changed_at ASC, m.id ASC
+        LIMIT ${query.limit + 1}
+    `;
+    const page = rows.slice(0, query.limit);
+    const last = page[page.length - 1];
+    return {
+        messages: page.map(mapMessageRow),
+        hasMore: rows.length > query.limit,
+        next: last ? { timestamp: Number(last.changed_at), id: Number(last.id) } : since,
+    };
+}
+
+/** Summaries of the given chats (canonical JIDs as stored). */
+export async function findChats(scope: StoreScope, jids: string[]): Promise<ChatSummary[]> {
+    if (jids.length === 0) return [];
+    const db = getDb();
+    const rows: Row[] = await db`
+        ${db.unsafe(CHAT_SELECT)}
+        WHERE c.tenant_id = ${scope.tenantId} AND c.account = ${scope.account} AND c.jid IN ${db(jids)}
+    `;
+    return rows.map(mapChatRow);
 }
 
 /** Gets a message by id (optionally within a chat); the most recent match wins. */

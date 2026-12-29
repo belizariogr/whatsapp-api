@@ -49,6 +49,8 @@ const IGNORED_CONTENT_TYPES = new Set<string>([
     'encReactionMessage',
     'encEventResponseMessage',
     'messageContextInfo',
+    // scheduled message, still encrypted: Baileys delivers the real one (same id) at its time
+    'conditionalRevealMessage',
 ]);
 
 function nonEmpty(value: string | null | undefined): string | null {

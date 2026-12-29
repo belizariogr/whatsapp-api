@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { AuthVariables } from '../middleware/auth.ts';
 import { authMiddleware } from '../middleware/auth.ts';
-import registerRoute from './register.route.ts';
+import { requireServiceKey } from '../middleware/service-key.ts';
 import loginRoute from './login.route.ts';
 import logoutRoute from './logout.route.ts';
 import unregisterRoute from './unregister.route.ts';
@@ -18,10 +18,11 @@ import chatsRoute from './chats.route.ts';
 
 const app = new Hono<{ Variables: AuthVariables }>();
 
-app.route('/', registerRoute);
-
 const protectedRoutes = new Hono<{ Variables: AuthVariables }>();
 protectedRoutes.use('*', authMiddleware);
+// Stored conversations: only the calling backend, never a browser holding a session token
+protectedRoutes.use('/chats/*', requireServiceKey());
+protectedRoutes.on('GET', ['/messages', '/messages/*'], requireServiceKey());
 
 protectedRoutes.route('/', loginRoute);
 protectedRoutes.route('/', logoutRoute);

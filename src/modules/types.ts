@@ -281,6 +281,29 @@ export interface ChatMessagesPage {
     };
 }
 
+export interface ChangesQuery {
+    /** Position to continue from (time of the change + row id); absent = from the beginning. */
+    since?: { timestamp: number; id: number };
+    /** Only these chats (canonical JIDs); null = every chat. */
+    chatJids: string[] | null;
+    /** Range of the messages' own date (unix seconds, inclusive). */
+    from: number | null;
+    until: number | null;
+    limit: number;
+}
+
+export interface ChatChanges extends ChatSummary {
+    /** Only the messages that changed, in chronological order and in their current state. */
+    messages: StoredMessage[];
+}
+
+export interface ChangesPage {
+    chats: ChatChanges[];
+    /** Pass as ?since= on the next call. */
+    nextSince: string;
+    hasMore: boolean;
+}
+
 export interface MessagesFeedQuery {
     since: number;
     limit: number;

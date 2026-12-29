@@ -10,7 +10,8 @@
 - [x] Envio de mensagens: texto, link, imagem, link-button, bulk
 - [x] Recebimento básico de mensagens (salva em `received_messages`)
 - [x] Leitura de mensagens para agentes: store de chats/contatos/mensagens (`002_message_store`), listagem de chats, leitura com cursor, feed `since`, download de mídia, marcar como lida, histórico sob demanda
-- [x] Baileys atualizado para 7.2.1
+- [x] Conversas alteradas desde uma data (`GET /chats/changes`, `004_message_changes`) e chave entre servidores para leitura (`X-Service-Key`)
+- [x] Baileys atualizado para 7.3.1
 - [x] Middleware JWT (validação via `token.ts` existente)
 - [x] Rotas separadas (`health.routes.ts`, `whatsapp.routes.ts`)
 - [x] Utilitários agrupados (`utils/strings.ts`, `utils/phone.ts`, `utils/response.ts`)
@@ -34,7 +35,7 @@ _Nenhum item no momento._
 
 ### Média prioridade
 
-- [ ] Refletir "limpar conversa" feito no celular: o Baileys 7.2.1 não emite evento (`clearChatAction` cai em "unprocessable update"). Implementar quando a lib passar a emitir (usar o intervalo de mensagens da ação como corte, via `clearChat`).
+- [ ] Refletir "limpar conversa" feito no celular: o Baileys 7.3.1 não emite evento (`clearChatAction` cai em "unprocessable update"). Implementar quando a lib passar a emitir (usar o intervalo de mensagens da ação como corte, via `clearChat`).
 
 - [ ] Suporte a envio de documentos (PDF, etc.)
 - [ ] Suporte a envio de áudio e vídeo
@@ -71,3 +72,4 @@ _Nenhum item no momento._
 | 2026-12-03 | Baileys 7.0.1 (ack de `<status>`), identidade Windows Desktop (428 no QR) e versão do WhatsApp Web ao vivo |
 | 2026-12-04 | Baileys 7.0.2 (release de segurança, libsignal 6.0.1, link-preview-js 4.0.4) e verificação do MAC no download de mídia |
 | 2026-12-11 | Baileys 7.2.1 (libsignal 7, backlog offline >100 itens corrigido, `markOnlineOnConnect: false` respeitado), `listIds` no auth store e `sharp` como dependência direta |
+| 2026-12-28 | `GET /chats/changes`, `X-Service-Key` na leitura, `/register` removido, envio para JID de grupo/LID e Baileys 7.3.1 (correções de segurança) |
